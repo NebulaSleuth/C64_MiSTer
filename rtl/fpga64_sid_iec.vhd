@@ -37,6 +37,7 @@ library IEEE;
 use IEEE.STD_LOGIC_1164.ALL;
 use IEEE.std_logic_unsigned.ALL;
 use IEEE.numeric_std.all;
+use work.vicx_pkg.all;
 
 -- -----------------------------------------------------------------------
 
@@ -78,6 +79,10 @@ port(
 	r           : out unsigned(7 downto 0);
 	g           : out unsigned(7 downto 0);
 	b           : out unsigned(7 downto 0);
+
+	-- VIC-X
+	vicx_enable : in  std_logic := '1';
+	vicx_xram_mb: in  std_logic_vector(7 downto 0) := x"00";
 
 	-- cartridge port
 	game        : in  std_logic;
@@ -254,6 +259,29 @@ signal todclk       : std_logic;
 
 -- video
 signal vicColorIndex: unsigned(3 downto 0);
+
+-- VIC-X
+signal vicx_reset   : std_logic;
+signal vicx_cs      : std_logic;
+signal vicx_wr      : std_logic;
+signal vicx_rd      : std_logic;
+signal vicx_claim   : std_logic;
+signal vicx_dout    : std_logic_vector(7 downto 0);
+signal vicx_irq     : std_logic;
+signal vicx_stock   : rgb_array;
+signal vicx_rgb_in  : std_logic_vector(23 downto 0);
+signal vicx_rgb_out : std_logic_vector(23 downto 0);
+signal vicx_line    : std_logic;
+signal vicx_frame   : std_logic;
+signal vicRasterY   : unsigned(8 downto 0);
+signal vicRasterY_d : unsigned(8 downto 0);
+signal vic_hsync    : std_logic;
+signal vic_vsync    : std_logic;
+signal vic_r        : unsigned(7 downto 0);
+signal vic_g        : unsigned(7 downto 0);
+signal vic_b        : unsigned(7 downto 0);
+signal cpuDi_bus    : unsigned(7 downto 0);
+signal cs_vic_ii    : std_logic;
 signal vicBus       : unsigned(7 downto 0);
 signal vicDi        : unsigned(7 downto 0);
 signal vicDiAec     : unsigned(7 downto 0);
@@ -479,7 +507,7 @@ port map (
 
 	systemWe => systemWe,
 	systemAddr => systemAddr,
-	dataToCpu => cpuDi,
+	dataToCpu => cpuDi_bus,
 	dataToVic => vicDi,
 
 	io_enable => io_enable,
@@ -566,7 +594,7 @@ port map (
 	turbo_en => turbo_en,
 	turbo_state => turbo_state,
 	
-	cs => cs_vic,
+	cs => cs_vic_ii,
 	we => cpuWe,
 	lp_n => cia1_pbi(4),
 
@@ -579,9 +607,10 @@ port map (
 	vicAddr => vicAddr(13 downto 0),
 	addrValid => aec,
 	
-	hsync => hSync,
-	vsync => vSync,
+	hsync => vic_hsync,
+	vsync => vic_vsync,
 	colorIndex => vicColorIndex,
+	debugY => vicRasterY,
 
 	irq_n => irq_vic
 );
@@ -590,10 +619,98 @@ c64colors: entity work.fpga64_rgbcolor
 port map (
 	palette => palette,
 	index => vicColorIndex,
-	r => r,
-	g => g,
-	b => b
+	r => vic_r,
+	g => vic_g,
+	b => vic_b
 );
+
+-- -----------------------------------------------------------------------
+-- VIC-X
+-- -----------------------------------------------------------------------
+
+-- the core's C64 palette, for palette entries 0-15
+vicx_stock_colors: for i in 0 to 15 generate
+	signal sr, sg, sb : unsigned(7 downto 0);
+begin
+	stock: entity work.fpga64_rgbcolor
+	port map (
+		palette => palette,
+		index => to_unsigned(i, 4),
+		r => sr,
+		g => sg,
+		b => sb
+	);
+	vicx_stock(i) <= std_logic_vector(sr & sg & sb);
+end generate;
+
+-- I/O accesses happen in CYCLE_CPUC; the CPU takes its data three clocks
+-- later.  Only accesses that complete (the CPU or DMA owns the bus) count,
+-- so a read held by BA does not step a port twice.
+vicx_cs <= cs_vic and vicx_enable;
+vicx_wr <= '1' when sysCycle = CYCLE_CPUC and cpuHasBus = '1' and cpuWe = '1' else '0';
+vicx_rd <= '1' when sysCycle = CYCLE_CPUC and cpuHasBus = '1' and cpuWe = '0' else '0';
+vicx_reset <= reset or not vicx_enable;
+
+cs_vic_ii <= cs_vic and not vicx_claim;
+cpuDi <= unsigned(vicx_dout) when vicx_claim = '1' else cpuDi_bus;
+
+-- line and frame strobes from the VIC-II's raster counter
+process(clk32)
+begin
+	if rising_edge(clk32) then
+		vicRasterY_d <= vicRasterY;
+		vicx_line <= '0';
+		vicx_frame <= '0';
+		if vicRasterY /= vicRasterY_d then
+			vicx_line <= '1';
+			if vicRasterY = 0 then
+				vicx_frame <= '1';
+			end if;
+		end if;
+	end if;
+end process;
+
+vicx_rgb_in <= std_logic_vector(vic_r & vic_g & vic_b);
+
+vicx: entity work.vicx
+generic map (
+	VRAM_BITS   => 17,
+	CAP_SPR     => 0,
+	CAP_SPRLINE => 0,
+	CAP_FEAT    => x"00"
+)
+port map (
+	clk         => clk32,
+	reset       => vicx_reset,
+	vic_cs      => vicx_cs,
+	cpu_addr    => std_logic_vector(cpuAddr(9 downto 0)),
+	cpu_din     => std_logic_vector(cpuDo),
+	cpu_wr      => vicx_wr,
+	cpu_rd      => vicx_rd,
+	claim       => vicx_claim,
+	cpu_dout    => vicx_dout,
+	irq         => vicx_irq,
+	xram_mb     => vicx_xram_mb,
+	stock_rgb   => vicx_stock,
+	frame_start => vicx_frame,
+	line_start  => vicx_line,
+	vic_idx     => std_logic_vector(vicColorIndex),
+	vic_rgb     => vicx_rgb_in,
+	rgb_out     => vicx_rgb_out
+);
+
+r <= unsigned(vicx_rgb_out(23 downto 16));
+g <= unsigned(vicx_rgb_out(15 downto 8));
+b <= unsigned(vicx_rgb_out(7 downto 0));
+
+-- the mixer adds one clock: delay the syncs to match
+process(clk32)
+begin
+	if rising_edge(clk32) then
+		hsync <= vic_hsync;
+		vsync <= vic_vsync;
+	end if;
+end process;
 
 process(clk32)
 begin
@@ -810,7 +927,7 @@ port map (
 	enable => enableCpu and not dma_active,
 	nmi_n => irq_cia2 and nmi_n,
 	nmi_ack => nmi_ack,
-	irq_n => irq_cia1 and irq_vic and irq_n and irq_ext_n,
+	irq_n => irq_cia1 and irq_vic and irq_n and irq_ext_n and not vicx_irq,
 	rdy => baLoc,
 
 	di => cpuDi,
