@@ -65,6 +65,8 @@ port(
 	io_cycle    : out std_logic;
 	ext_cycle   : out std_logic;
 	refresh     : out std_logic;
+	sdram_slot  : out std_logic;  -- first state of each SDRAM slot
+	sdram_vx_ok : out std_logic;  -- slot VIC-X may use when its owner is idle
 
 	cia_mode    : in  std_logic;
 	turbo_mode  : in  std_logic_vector(1 downto 0);
@@ -985,6 +987,13 @@ cpuDo   <= cpuDo_pre   when dma_active = '0' else dma_dout;
 cpuWe   <= cpuWe_pre   when dma_active = '0' else dma_we;
 
 ext_cycle <= '1' when (sysCycle >= CYCLE_DMA0 and sysCycle <= CYCLE_DMA3) else '0';
+
+-- SDRAM slots for VIC-X: a C64 cycle is 8 slots of 4 states.  VIC-X may use
+-- the REU slot and the three turbo CPU slots when their owner has nothing to
+-- do: their requests always start in the slot's first state.
+sdram_slot <= '1' when (sysCycleDef'pos(sysCycle) mod 4) = 0 else '0';
+sdram_vx_ok <= '1' when sysCycle = CYCLE_DMA0 or sysCycle = CYCLE_CPU0
+                     or sysCycle = CYCLE_CPU4 or sysCycle = CYCLE_CPU8 else '0';
 dma_cycle <= '1' when (sysCycle >= CYCLE_CPU0 and sysCycle <= CYCLE_CPUF) and cpuHasBus = '1' and dma_active = '1' else '0';
 dma_din   <= cpuDi;
 

@@ -877,7 +877,10 @@ end
 assign SDRAM_CKE  = 1;
 
 wire [7:0] sdram_data;
-sdram sdram
+wire       sdram_slot, sdram_vx_ok;
+wire       vx_ack, vx_rvalid, sdram_conflict;
+wire[63:0] vx_rdata;
+sdram_vicx sdram
 (
 	.sd_addr(SDRAM_A),
 	.sd_data(SDRAM_DQ),
@@ -896,7 +899,21 @@ sdram sdram
 	.ce  ( io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce     ),
 	.we  ( io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we     ),
 	.din ( io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) : ext_cycle ? reu_ram_dout : cart_wrdata ),
-	.dout( sdram_data )
+	.dout( sdram_data ),
+
+	.slot_start(sdram_slot),
+	.slot_ok(sdram_vx_ok),
+
+	// VIC-X port: not used yet (VRAM is still block RAM inside VIC-X)
+	.vx_req(1'b0),
+	.vx_we(1'b0),
+	.vx_addr(17'd0),
+	.vx_din(16'd0),
+	.vx_be(2'b00),
+	.vx_ack(vx_ack),
+	.vx_rdata(vx_rdata),
+	.vx_rvalid(vx_rvalid),
+	.conflict(sdram_conflict)
 );
 
 wire  [7:0] c64_data_out;
@@ -995,6 +1012,8 @@ fpga64_sid_iec fpga64
 	.io_cycle(io_cycle),
 	.ext_cycle(ext_cycle),
 	.refresh(refresh),
+	.sdram_slot(sdram_slot),
+	.sdram_vx_ok(sdram_vx_ok),
 
 	.sid_ld_clk(clk_sys),
 	.sid_ld_addr(sid_ld_addr),
