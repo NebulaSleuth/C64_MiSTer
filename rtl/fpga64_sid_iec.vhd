@@ -85,6 +85,16 @@ port(
 	-- VIC-X
 	vicx_enable : in  std_logic := '1';
 	vicx_xram_mb: in  std_logic_vector(7 downto 0) := x"00";
+	-- VIC-X's VRAM, through the SDRAM controller's VIC-X port
+	vx_req      : out std_logic;
+	vx_we       : out std_logic;
+	vx_addr     : out std_logic_vector(16 downto 0);
+	vx_din      : out std_logic_vector(15 downto 0);
+	vx_be       : out std_logic_vector(1 downto 0);
+	vx_ack      : in  std_logic := '0';
+	vx_rdata    : in  std_logic_vector(63 downto 0) := (others => '0');
+	vx_rvalid   : in  std_logic := '0';
+	vx_miss     : out std_logic;
 
 	-- cartridge port
 	game        : in  std_logic;
@@ -679,7 +689,8 @@ generic map (
 	VRAM_BITS   => 17,
 	CAP_SPR     => 0,
 	CAP_SPRLINE => 0,
-	CAP_FEAT    => x"00"
+	CAP_FEAT    => x"00",
+	EXT_VRAM    => true
 )
 port map (
 	clk         => clk32,
@@ -698,7 +709,16 @@ port map (
 	line_start  => vicx_line,
 	vic_idx     => std_logic_vector(vicColorIndex),
 	vic_rgb     => vicx_rgb_in,
-	rgb_out     => vicx_rgb_out
+	rgb_out     => vicx_rgb_out,
+	vx_req      => vx_req,
+	vx_we       => vx_we,
+	vx_addr     => vx_addr,
+	vx_din      => vx_din,
+	vx_be       => vx_be,
+	vx_ack      => vx_ack,
+	vx_rdata    => vx_rdata,
+	vx_rvalid   => vx_rvalid,
+	vx_miss     => vx_miss
 );
 
 r <= unsigned(vicx_rgb_out(23 downto 16));

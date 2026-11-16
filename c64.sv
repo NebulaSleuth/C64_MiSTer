@@ -880,6 +880,10 @@ wire [7:0] sdram_data;
 wire       sdram_slot, sdram_vx_ok;
 wire       vx_ack, vx_rvalid, sdram_conflict;
 wire[63:0] vx_rdata;
+wire       vx_req, vx_we, vx_miss;
+wire[16:0] vx_addr;
+wire[15:0] vx_din;
+wire [1:0] vx_be;
 sdram_vicx sdram
 (
 	.sd_addr(SDRAM_A),
@@ -904,12 +908,12 @@ sdram_vicx sdram
 	.slot_start(sdram_slot),
 	.slot_ok(sdram_vx_ok),
 
-	// VIC-X port: not used yet (VRAM is still block RAM inside VIC-X)
-	.vx_req(1'b0),
-	.vx_we(1'b0),
-	.vx_addr(17'd0),
-	.vx_din(16'd0),
-	.vx_be(2'b00),
+	// VIC-X's VRAM
+	.vx_req(vx_req),
+	.vx_we(vx_we),
+	.vx_addr(vx_addr),
+	.vx_din(vx_din),
+	.vx_be(vx_be),
 	.vx_ack(vx_ack),
 	.vx_rdata(vx_rdata),
 	.vx_rvalid(vx_rvalid),
@@ -1014,6 +1018,15 @@ fpga64_sid_iec fpga64
 	.refresh(refresh),
 	.sdram_slot(sdram_slot),
 	.sdram_vx_ok(sdram_vx_ok),
+	.vx_req(vx_req),
+	.vx_we(vx_we),
+	.vx_addr(vx_addr),
+	.vx_din(vx_din),
+	.vx_be(vx_be),
+	.vx_ack(vx_ack),
+	.vx_rdata(vx_rdata),
+	.vx_rvalid(vx_rvalid),
+	.vx_miss(vx_miss),
 
 	.sid_ld_clk(clk_sys),
 	.sid_ld_addr(sid_ld_addr),
