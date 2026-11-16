@@ -73,6 +73,7 @@ architecture tb of tb_sdram_vicx is
 
 	signal err_core, err_vx, err_vram, err_tim, err_stop : natural := 0;
 	signal vx_slots, vx_reads, vx_writes, owner_reads : natural := 0;
+	signal vx_pipelined : natural := 0;
 
 	-- reference memories (byte value, -1 = unknown)
 	type ref_t is array (natural range <>) of integer;
@@ -312,6 +313,8 @@ begin
 			variable rd : boolean;
 			variable exp : integer;
 			variable got : natural;
+			variable a2, ac, n_got : natural;
+			variable acked : boolean;
 
 			impure function rint(n : natural) return natural is
 			begin
@@ -345,7 +348,43 @@ begin
 				wait until rising_edge(clk_sys) and vx_ack = '1';
 				vx_req <= '0';
 				vx_slots <= vx_slots + 1;
-				if rd then
+				if rd and rint(2) = 0 then
+					-- a second read at once, so it can take the next slot while the
+					-- first one's data is still coming; both blocks are checked
+					a2 := (rint(8) * 4096 + rint(4096)) mod 131072;
+					vx_addr <= std_logic_vector(to_unsigned(16#100000# + a2, 25));
+					vx_we <= '0';
+					vx_req <= '1';
+					n_got := 0;
+					acked := false;
+					while n_got < 2 loop
+						wait until rising_edge(clk_sys);
+						if vx_ack = '1' and not acked then
+							vx_req <= '0';
+							acked := true;
+							vx_slots <= vx_slots + 1;
+							if n_got = 0 then
+								vx_pipelined <= vx_pipelined + 1;   -- before the first one's data
+							end if;
+						end if;
+						if vx_rvalid = '1' then
+							if n_got = 0 then ac := a; else ac := a2; end if;
+							n_got := n_got + 1;
+							vx_reads <= vx_reads + 1;
+							for n in 0 to 7 loop
+								exp := vref((ac / 8) * 8 + n);
+								got := to_integer(unsigned(vx_rdata(8 * n + 7 downto 8 * n)));
+								if is_x(vx_rdata(8 * n + 7 downto 8 * n)) then
+									fail("read " & integer'image(ac) & " byte " & integer'image(n) & " is X");
+								elsif exp >= 0 and got /= exp then
+									fail("pipelined read block " & integer'image((ac / 8) * 8) & " byte "
+									     & integer'image(n) & " got " & integer'image(got)
+									     & " expected " & integer'image(exp));
+								end if;
+							end loop;
+						end if;
+					end loop;
+				elsif rd then
 					wait until rising_edge(clk_sys) and vx_rvalid = '1';
 					vx_reads <= vx_reads + 1;
 					for n in 0 to 7 loop
@@ -505,7 +544,7 @@ begin
 		assert conflict = '1' report "conflict not detected" severity error;
 		wait for 1 us;
 		report "TDLY " & integer'image(TDLY_NS) & " ns" & ": " & integer'image(owner_reads) & " owner reads, "
-		       & integer'image(vx_reads) & " VIC-X reads, " & integer'image(vx_writes)
+		       & integer'image(vx_reads) & " VIC-X reads (" & integer'image(vx_pipelined) & " back to back), " & integer'image(vx_writes)
 		       & " VIC-X writes, " & integer'image(n_ref) & " refreshes";
 		if errors = 0 and chip_errors = 0 and conflict = '1' then
 			report "PASS tb_sdram_vicx TDLY=" & integer'image(TDLY_NS) & " ns";

@@ -141,7 +141,10 @@ architecture rtl of sdram_vicx is
 	signal bt       : std_logic := '0';   -- byte lane of the last owner access
 	signal dout_r   : std_logic_vector(15 downto 0) := (others => '0');
 
-	signal vxp      : unsigned(3 downto 0) := (others => '0'); -- VIC-X read phase
+	-- VIC-X read phases: bit n is high in the n-th clock after a read's
+	-- start (e(n-1) to e(n)); one bit per read, so a read can start in the
+	-- next slot while the last one's data is still coming
+	signal vxp      : std_logic_vector(9 downto 1) := (others => '0');
 	signal rbuf     : std_logic_vector(63 downto 0) := (others => '0');
 	signal ack_r    : std_logic := '0';
 	signal rvalid_r : std_logic := '0';
@@ -215,17 +218,9 @@ begin
 				ack_r <= '1';
 			end if;
 
-			-- VIC-X read phase: 1 after e1 ... 8 after e8; rvalid from e9
-			rvalid_r <= '0';
-			if vxp /= 0 then
-				vxp <= vxp + 1;
-				if vxp = 8 or vxp = 9 then
-					rvalid_r <= '1';
-				end if;
-				if vxp = 10 then
-					vxp <= (others => '0');
-				end if;
-			end if;
+			-- VIC-X read phases; rvalid from e9 to e10
+			vxp <= vxp(8 downto 1) & '0';
+			rvalid_r <= vxp(8) or vxp(9);
 
 			if rst /= 0 then
 				sd_ba <= "00";
@@ -269,7 +264,7 @@ begin
 					wmask  <= not vx_be(1) & not vx_be(0);
 					cur_vx <= '1';
 					if vx_we = '0' then
-						vxp <= to_unsigned(1, 4);
+						vxp(1) <= '1';
 					end if;
 				end if;
 
@@ -306,13 +301,10 @@ begin
 	process(clk)
 	begin
 		if falling_edge(clk) then
-			case to_integer(vxp) is
-				when 5 => rbuf(15 downto 0)  <= sd_data;
-				when 6 => rbuf(31 downto 16) <= sd_data;
-				when 7 => rbuf(47 downto 32) <= sd_data;
-				when 8 => rbuf(63 downto 48) <= sd_data;
-				when others => null;
-			end case;
+			if vxp(5) = '1' then rbuf(15 downto 0)  <= sd_data; end if;
+			if vxp(6) = '1' then rbuf(31 downto 16) <= sd_data; end if;
+			if vxp(7) = '1' then rbuf(47 downto 32) <= sd_data; end if;
+			if vxp(8) = '1' then rbuf(63 downto 48) <= sd_data; end if;
 		end if;
 	end process;
 

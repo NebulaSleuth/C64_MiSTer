@@ -702,9 +702,9 @@ cpu_ba <= baLoc and not vicx_halt;
 vicx: entity work.vicx
 generic map (
 	VRAM_BITS   => 17,
-	CAP_SPR     => 0,
-	CAP_SPRLINE => 0,
-	CAP_FEAT    => x"0A",
+	CAP_SPR     => 128,
+	CAP_SPRLINE => 32,
+	CAP_FEAT    => x"0F",
 	EXT_VRAM    => true
 )
 port map (
