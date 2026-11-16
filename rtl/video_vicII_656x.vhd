@@ -66,6 +66,11 @@ entity video_vicii_656x is
 		hSync : out std_logic;
 		vSync : out std_logic;
 		colorIndex : out unsigned(3 downto 0);
+		-- VIC-X: with colorIndex, the pixel came from $D021 (background) and
+		-- the pixel is in the 320x200 window (lines 51-250, 40-column edges)
+		colorBg : out std_logic;
+		colorWin : out std_logic;
+		colorBorder : out std_logic;   -- VIC-X: the pixel is border
 
 		-- Debug outputs
 		debugX  : out unsigned(9 downto 0);
@@ -161,6 +166,7 @@ architecture rtl of video_vicii_656x is
 
 -- borders and blanking
 	signal MainBorder: std_logic;
+	signal winH: std_logic := '0';
 	signal TBBorder: std_logic;
 	signal setTBBorder: boolean;
 	signal hBlack: std_logic;
@@ -934,6 +940,12 @@ calcBorders: process(clk)
 				if (rasterX = 339 + 3 and CSEL = '0') or (rasterX = 348 + 3 and CSEL = '1')  then
 					MainBorder <= '1';
 				end if;
+				-- VIC-X window: where the border opens with CSEL = 1
+				if rasterX = 348 + 3 then
+					winH <= '0';
+				elsif rasterX = 28 + 3 then
+					winH <= '1';
+				end if;
 				-- 2. If the Y coordinate reaches the bottom comparison value in cycle 63, the
 				-- vertical border flip flop is set. FIX: compare during the whole line, but set at cycle 63
 				-- 3. If the Y coordinate reaches the top comparison value in cycle 63 and the
@@ -1268,6 +1280,7 @@ calcBitmap: process(clk)
 
 	process(clk)
 		variable pixelColor: ColorDef;
+		variable fromBg : std_logic;
 		variable multiColor : std_logic;
 		variable myColor: unsigned(3 downto 0);
 		variable muxSprite : unsigned(2 downto 0);
@@ -1307,18 +1320,19 @@ calcBitmap: process(clk)
 			--
 			-- Calculate color of next pixel
 			pixelColor := B0C;
+			fromBg := '1';
 			if (BMMDelay = '0') and (ECMDelay='0') then
 				if (multiColor = '0') then
 					-- normal character mode
 					if currentPixels_d(1) = '1' then
-						pixelColor := shiftingChar_d(11 downto 8);
+						pixelColor := shiftingChar_d(11 downto 8); fromBg := '0';
 					end if;
 				else
 					-- multi-color character mode
 					case currentPixels_d is
-					when "01" => pixelColor := B1C;
-					when "10" => pixelColor := B2C;
-					when "11" => pixelColor := '0' & shiftingChar_d(10 downto 8);
+					when "01" => pixelColor := B1C; fromBg := '0';
+					when "10" => pixelColor := B2C; fromBg := '0';
+					when "11" => pixelColor := '0' & shiftingChar_d(10 downto 8); fromBg := '0';
 					when others => null;
 					end case;
 				end if;
@@ -1326,33 +1340,33 @@ calcBitmap: process(clk)
 				-- extended-color character mode
 				-- multiple background colors but only 64 characters
 				if currentPixels_d(1) = '1' then
-					pixelColor := shiftingChar_d(11 downto 8);
+					pixelColor := shiftingChar_d(11 downto 8); fromBg := '0';
 				else
 					case shiftingChar_d(7 downto 6) is
-					when "01" => pixelColor := B1C;
-					when "10" => pixelColor := B2C;
-					when "11" => pixelColor := B3C;
+					when "01" => pixelColor := B1C; fromBg := '0';
+					when "10" => pixelColor := B2C; fromBg := '0';
+					when "11" => pixelColor := B3C; fromBg := '0';
 					when others	=> null;
 					end case;
 				end if;
 			elsif emulateGraphics and (MCMDelay = '0') and (BMMDelay = '1') and (ECMDelay = '0') then
 				-- highres bitmap mode
 				if currentPixels_d(1) = '1' then
-					pixelColor := shiftingChar_d(7 downto 4);
+					pixelColor := shiftingChar_d(7 downto 4); fromBg := '0';
 				else
-					pixelColor := shiftingChar_d(3 downto 0);
+					pixelColor := shiftingChar_d(3 downto 0); fromBg := '0';
 				end if;
 			elsif emulateGraphics and (MCMDelay = '1') and (BMMDelay = '1') and (ECMDelay = '0') then
 				-- Multi-color bitmap mode
 				case currentPixels_d is
-				when "01" => pixelColor := shiftingChar_d(7 downto 4);
-				when "10" => pixelColor := shiftingChar_d(3 downto 0);
-				when "11" => pixelColor := shiftingChar_d(11 downto 8);
+				when "01" => pixelColor := shiftingChar_d(7 downto 4); fromBg := '0';
+				when "10" => pixelColor := shiftingChar_d(3 downto 0); fromBg := '0';
+				when "11" => pixelColor := shiftingChar_d(11 downto 8); fromBg := '0';
 				when others => null;
 				end case;
 			else
 				-- illegal display mode, the output is black
-				pixelColor := "0000";
+				pixelColor := "0000"; fromBg := '0';
 			end if;
 
 			myColor := pixelColor;
@@ -1381,8 +1395,19 @@ calcBitmap: process(clk)
 --				end if;
 --			end loop;
 			
+			if muxColor /= "00" then
+				fromBg := '0';
+			end if;
+
 			if enaPixel = '1' then
 				colorIndex <= myColor;
+				colorBg <= fromBg and not MainBorder and not hBlack;
+				colorBorder <= MainBorder and not hBlack;
+				if winH = '1' and rasterY >= 51 and rasterY <= 250 then
+					colorWin <= '1';
+				else
+					colorWin <= '0';
+				end if;
 
 -- Krestage 3 debugging routine
 --				if (cs = '1' and aRegisters = "011100") then

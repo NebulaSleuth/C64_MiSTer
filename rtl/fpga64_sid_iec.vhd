@@ -88,7 +88,7 @@ port(
 	-- VIC-X's VRAM, through the SDRAM controller's VIC-X port
 	vx_req      : out std_logic;
 	vx_we       : out std_logic;
-	vx_addr     : out std_logic_vector(16 downto 0);
+	vx_addr     : out std_logic_vector(24 downto 0);
 	vx_din      : out std_logic_vector(15 downto 0);
 	vx_be       : out std_logic_vector(1 downto 0);
 	vx_ack      : in  std_logic := '0';
@@ -287,6 +287,12 @@ signal vicx_line    : std_logic;
 signal vicx_frame   : std_logic;
 signal vicRasterY   : unsigned(8 downto 0);
 signal vicRasterY_d : unsigned(8 downto 0);
+signal vicColorBg   : std_logic;
+signal vicColorWin  : std_logic;
+signal vicColorBorder : std_logic;
+signal vicx_pix     : std_logic;
+signal vicx_halt    : std_logic;
+signal cpu_ba       : std_logic;    -- BA as the CPU sees it: the VIC-II's, and VIC-X DMA
 signal vic_hsync    : std_logic;
 signal vic_vsync    : std_logic;
 signal vic_r        : unsigned(7 downto 0);
@@ -433,7 +439,7 @@ begin
 	if rising_edge(clk32) then
 		if sysCycle = sysCycleDef'pred(CYCLE_CPU0) then
 			phi0_cpu <= '1';
-			if baLoc = '1' or (cpuWe = '1' and dma_active = '0') or (ba_dma = '1' and dma_active = '1') then
+			if cpu_ba = '1' or (cpuWe = '1' and dma_active = '0') or (ba_dma = '1' and dma_active = '1') then
 				cpuHasBus <= '1';
 			end if;
 		end if;
@@ -622,6 +628,9 @@ port map (
 	hsync => vic_hsync,
 	vsync => vic_vsync,
 	colorIndex => vicColorIndex,
+	colorBg => vicColorBg,
+	colorWin => vicColorWin,
+	colorBorder => vicColorBorder,
 	debugY => vicRasterY,
 
 	irq_n => irq_vic
@@ -671,6 +680,7 @@ process(clk32)
 begin
 	if rising_edge(clk32) then
 		vicRasterY_d <= vicRasterY;
+		vicx_pix <= enablePixel;     -- the VIC-II's pixel outputs change now
 		vicx_line <= '0';
 		vicx_frame <= '0';
 		if vicRasterY /= vicRasterY_d then
@@ -684,12 +694,17 @@ end process;
 
 vicx_rgb_in <= std_logic_vector(vic_r & vic_g & vic_b);
 
+-- a VIC-X DMA transfer that touches C64 RAM holds the CPU like BA does (the
+-- 6510 stops at its next read cycle); the transfer itself goes through
+-- VIC-X's SDRAM port
+cpu_ba <= baLoc and not vicx_halt;
+
 vicx: entity work.vicx
 generic map (
 	VRAM_BITS   => 17,
 	CAP_SPR     => 0,
 	CAP_SPRLINE => 0,
-	CAP_FEAT    => x"00",
+	CAP_FEAT    => x"0A",
 	EXT_VRAM    => true
 )
 port map (
@@ -709,6 +724,11 @@ port map (
 	line_start  => vicx_line,
 	vic_idx     => std_logic_vector(vicColorIndex),
 	vic_rgb     => vicx_rgb_in,
+	pix_ce      => vicx_pix,
+	raster_y    => std_logic_vector(vicRasterY),
+	vic_bg      => vicColorBg,
+	vic_win     => vicColorWin,
+	vic_border  => vicColorBorder,
 	rgb_out     => vicx_rgb_out,
 	vx_req      => vx_req,
 	vx_we       => vx_we,
@@ -718,7 +738,8 @@ port map (
 	vx_ack      => vx_ack,
 	vx_rdata    => vx_rdata,
 	vx_rvalid   => vx_rvalid,
-	vx_miss     => vx_miss
+	vx_miss     => vx_miss,
+	cpu_halt    => vicx_halt
 );
 
 r <= unsigned(vicx_rgb_out(23 downto 16));
@@ -950,7 +971,7 @@ port map (
 	nmi_n => irq_cia2 and nmi_n,
 	nmi_ack => nmi_ack,
 	irq_n => irq_cia1 and irq_vic and irq_n and irq_ext_n and not vicx_irq,
-	rdy => baLoc,
+	rdy => cpu_ba,
 
 	di => cpuDi,
 	addr => cpuAddr_pre,

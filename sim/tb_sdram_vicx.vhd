@@ -58,7 +58,7 @@ architecture tb of tb_sdram_vicx is
 
 	-- VIC-X port
 	signal vx_req, vx_we : std_logic := '0';
-	signal vx_addr  : std_logic_vector(16 downto 0) := (others => '0');
+	signal vx_addr  : std_logic_vector(24 downto 0) := (others => '0');
 	signal vx_din   : std_logic_vector(15 downto 0) := (others => '0');
 	signal vx_be    : std_logic_vector(1 downto 0) := "00";
 	signal vx_ack, vx_rvalid, conflict : std_logic;
@@ -336,7 +336,7 @@ begin
 					a := rint(131072);
 				end if;
 				vx_we <= '0' when rd else '1';
-				vx_addr <= std_logic_vector(to_unsigned(a, 17));
+				vx_addr <= std_logic_vector(to_unsigned(16#100000# + a, 25));
 				d0 := rint(256);
 				d1 := rint(256);
 				vx_din <= std_logic_vector(to_unsigned(d1, 8)) & std_logic_vector(to_unsigned(d0, 8));

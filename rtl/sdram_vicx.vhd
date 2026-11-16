@@ -51,8 +51,10 @@
 -- edge sees.  A read returns the 8 bytes of the 8-byte-aligned block
 -- (vx_addr bits 2-0 ignored) in vx_rdata, byte n in bits 8n+7..8n, valid
 -- when vx_rvalid is seen (one clk_sys edge, e10).  A write writes the bytes
--- of the word at vx_addr(16 downto 1) that vx_be selects (bit 0 = even
--- address, data bits 7-0).
+-- of the word at vx_addr(24 downto 1) that vx_be selects (bit 0 = even
+-- address, data bits 7-0).  vx_addr is an SDRAM byte address: VIC-X reaches
+-- VRAM ($0100000), and for its DMA engine C64 RAM ($0000000) and XRAM (the
+-- REU's memory, $1000000).
 --
 
 library ieee;
@@ -61,8 +63,7 @@ use ieee.numeric_std.all;
 
 entity sdram_vicx is
 	generic (
-		SIM     : boolean := false;     -- true: sd_clk is a plain inverted clk
-		VX_BASE : natural := 16#080000# -- VRAM's first SDRAM word (byte $100000)
+		SIM     : boolean := false      -- true: sd_clk is a plain inverted clk
 	);
 	port (
 		-- interface to the SDRAM chip
@@ -93,7 +94,7 @@ entity sdram_vicx is
 		-- VIC-X port
 		vx_req    : in   std_logic;
 		vx_we     : in   std_logic;
-		vx_addr   : in   std_logic_vector(16 downto 0);
+		vx_addr   : in   std_logic_vector(24 downto 0);
 		vx_din    : in   std_logic_vector(15 downto 0);
 		vx_be     : in   std_logic_vector(1 downto 0);
 		vx_ack    : out  std_logic;
@@ -255,7 +256,7 @@ begin
 					wmask  <= (not addr(0)) & addr(0); -- keep the other byte
 					cur_vx <= '0';
 				elsif vx_start then
-					vw := to_unsigned(VX_BASE, 24) + unsigned(vx_addr(16 downto 1));
+					vw := unsigned(vx_addr(24 downto 1));
 					if vx_we = '0' then
 						vw(1 downto 0) := "00";
 					end if;

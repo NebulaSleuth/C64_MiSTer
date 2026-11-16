@@ -881,7 +881,7 @@ wire       sdram_slot, sdram_vx_ok;
 wire       vx_ack, vx_rvalid, sdram_conflict;
 wire[63:0] vx_rdata;
 wire       vx_req, vx_we, vx_miss;
-wire[16:0] vx_addr;
+wire[24:0] vx_addr;
 wire[15:0] vx_din;
 wire [1:0] vx_be;
 sdram_vicx sdram
