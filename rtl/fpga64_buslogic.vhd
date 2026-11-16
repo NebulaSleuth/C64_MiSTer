@@ -62,6 +62,9 @@ entity fpga64_buslogic is
 
 		io_enable   : in std_logic;
 
+		-- VIC-X: an XRAM window takes this CPU access (it goes to RAM)
+		win_hit     : in std_logic := '0';
+
 		systemWe    : out std_logic;
 		systemAddr  : out unsigned(15 downto 0);
 		dataToCpu   : out unsigned(7 downto 0);
@@ -253,7 +256,7 @@ begin
 
 	ultimax <= exrom and (not game);
 
-	process(cpuHasBus, cpuAddr, ultimax, cpuWe, bankSwitch, exrom, game, aec, vicAddr)
+	process(cpuHasBus, cpuAddr, ultimax, cpuWe, bankSwitch, exrom, game, aec, vicAddr, win_hit)
 	begin
 		currentAddr <= (others => '1');
 		systemWe <= '0';
@@ -273,7 +276,12 @@ begin
 		cs_UMAXromHLoc <= '0';		-- Ultimax flag for the VIC access - LCA
 		cs_UMAXnomapLoc <= '0';
 
-		if (cpuHasBus = '1') then
+		if (cpuHasBus = '1') and win_hit = '1' then
+			-- VIC-X XRAM window: a RAM access, whatever $01 and the cartridge say
+			currentAddr <= cpuAddr;
+			cs_ramLoc <= '1';
+			systemWe <= cpuWe;
+		elsif (cpuHasBus = '1') then
 			-- The 6502 CPU has the bus.					
 			currentAddr <= cpuAddr;
 			case cpuAddr(15 downto 12) is

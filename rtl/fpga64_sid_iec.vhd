@@ -95,6 +95,8 @@ port(
 	vx_rdata    : in  std_logic_vector(63 downto 0) := (others => '0');
 	vx_rvalid   : in  std_logic := '0';
 	vx_miss     : out std_logic;
+	vicx_win_hit  : out std_logic;                       -- an XRAM window takes the access
+	vicx_win_addr : out std_logic_vector(24 downto 0);   -- ... at this SDRAM address
 
 	-- cartridge port
 	game        : in  std_logic;
@@ -292,6 +294,7 @@ signal vicColorWin  : std_logic;
 signal vicColorBorder : std_logic;
 signal vicx_pix     : std_logic;
 signal vicx_halt    : std_logic;
+signal win_hit_i    : std_logic;
 signal cpu_ba       : std_logic;    -- BA as the CPU sees it: the VIC-II's, and VIC-X DMA
 signal vic_hsync    : std_logic;
 signal vic_vsync    : std_logic;
@@ -511,6 +514,7 @@ port map (
 	io_data => io_data_i,
 
 	ramData => ramDin,
+	win_hit => win_hit_i,
 
 	cpuWe => cpuWe,
 	cpuAddr => cpuAddr,
@@ -698,13 +702,14 @@ vicx_rgb_in <= std_logic_vector(vic_r & vic_g & vic_b);
 -- 6510 stops at its next read cycle); the transfer itself goes through
 -- VIC-X's SDRAM port
 cpu_ba <= baLoc and not vicx_halt;
+vicx_win_hit <= win_hit_i and cpuHasBus;
 
 vicx: entity work.vicx
 generic map (
 	VRAM_BITS   => 17,
 	CAP_SPR     => 128,
 	CAP_SPRLINE => 32,
-	CAP_FEAT    => x"0F",
+	CAP_FEAT    => x"1F",
 	EXT_VRAM    => true
 )
 port map (
@@ -739,7 +744,10 @@ port map (
 	vx_rdata    => vx_rdata,
 	vx_rvalid   => vx_rvalid,
 	vx_miss     => vx_miss,
-	cpu_halt    => vicx_halt
+	cpu_halt    => vicx_halt,
+	bus_addr    => std_logic_vector(cpuAddr),
+	win_hit     => win_hit_i,
+	win_addr    => vicx_win_addr
 );
 
 r <= unsigned(vicx_rgb_out(23 downto 16));

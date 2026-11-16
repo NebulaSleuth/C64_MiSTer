@@ -881,6 +881,8 @@ wire       sdram_slot, sdram_vx_ok;
 wire       vx_ack, vx_rvalid, sdram_conflict;
 wire[63:0] vx_rdata;
 wire       vx_req, vx_we, vx_miss;
+wire       vicx_win_hit;
+wire[24:0] vicx_win_addr;
 wire[24:0] vx_addr;
 wire[15:0] vx_din;
 wire [1:0] vx_be;
@@ -899,7 +901,8 @@ sdram_vicx sdram
 	.clk(clk64),
 	.init(~pll_locked),
 	.refresh(refresh),
-	.addr( io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : cart_addr   ),
+	// VIC-X XRAM windows: the CPU's (or the REU's) access goes to XRAM
+	.addr( io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : vicx_win_hit ? vicx_win_addr : cart_addr ),
 	.ce  ( io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce     ),
 	.we  ( io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we     ),
 	.din ( io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) : ext_cycle ? reu_ram_dout : cart_wrdata ),
@@ -1027,6 +1030,8 @@ fpga64_sid_iec fpga64
 	.vx_rdata(vx_rdata),
 	.vx_rvalid(vx_rvalid),
 	.vx_miss(vx_miss),
+	.vicx_win_hit(vicx_win_hit),
+	.vicx_win_addr(vicx_win_addr),
 
 	.sid_ld_clk(clk_sys),
 	.sid_ld_addr(sid_ld_addr),
