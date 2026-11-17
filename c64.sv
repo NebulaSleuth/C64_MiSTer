@@ -71,6 +71,7 @@ assign HDMI_BOB_DEINT = 0;
 localparam CONF_STR = {
 	"C64X;UART9600:2400;",
 	"H7S0,D64G64T64D81,Mount #8;",
+	"H0S1,D64G64T64D81,Mount #9;",
 	"O[77:76],Mount Write Protected,Off,#8,#9,#8 & #9;",
 	"-;",
 	"F1,PRGCRTREUTAP;",
@@ -145,6 +146,7 @@ localparam CONF_STR = {
 
 	"P3,Drives;",
 	"P3O[58:57],Enable Drive #8,If Mounted,Always,Never;",
+	"P3O[56:55],Enable Drive #9,If Mounted,Always,Never;",
 	"P3O[98:97],Parallel Cable,Auto,On,Off;",
 	"P3O[86:85],Drives OSD,Activity Only,If Mounted,Debug,Off;",
 	"P3-;",
@@ -1129,23 +1131,11 @@ wire img_readonly_wp = img_readonly | (mounted_0 & status[76]) | (mounted_1 & st
 
 wire par_on = (status[98:97] == 1);
 
-// VIC-X: one drive (#8); drive #9's outputs are tied off
-wire [7:0] drv1_track[1];
-wire [31:0] drv1_lba[1];
-wire  [5:0] drv1_blk_cnt[1];
-wire  [7:0] drv1_buff_din[1];
-assign drive_track[0] = drv1_track[0];   assign drive_track[1] = 8'd0;
-assign sd_lba[0]      = drv1_lba[0];     assign sd_lba[1]      = 32'd0;
-assign sd_blk_cnt[0]  = drv1_blk_cnt[0]; assign sd_blk_cnt[1]  = 6'd0;
-assign sd_buff_din[0] = drv1_buff_din[0];assign sd_buff_din[1] = 8'd0;
-assign drive_led[1] = 1'b0; assign drive_we[1] = 1'b0;
-assign sd_rd[1] = 1'b0; assign sd_wr[1] = 1'b0;
-
-iec_drive #(.DRIVES(1)) iec_drive
+iec_drive iec_drive
 (
 	.clk(clk_sys),
-	// VIC-X: drive #9 removed to free block RAM for VRAM
-	.reset(drive_reset | ((!status[58:57]) ? ~drive_mounted[0] : status[58])),
+	.reset({drive_reset | ((!status[56:55]) ? ~drive_mounted[1] : status[56]),
+	        drive_reset | ((!status[58:57]) ? ~drive_mounted[0] : status[58])}),
 
 	.ce(drive_ce),
 
@@ -1157,16 +1147,16 @@ iec_drive #(.DRIVES(1)) iec_drive
 
 	.pause(c64_pause),
 
-	.img_mounted(img_mounted[0]),
+	.img_mounted(img_mounted),
 	.img_size(img_size),
 	.img_readonly(img_readonly_wp),
 	.img_type(&ioctl_index[7:6] ? 2'b11 : 2'b01),
 	.drive_rpm(status[80:78]),
 	.drive_wobble(status[81]),
 
-	.led(drive_led[0]),
-	.out_track(drv1_track),
-	.out_we(drive_we[0]),
+	.led(drive_led),
+	.out_track(drive_track),
+	.out_we(drive_we),
 	.disk_ready(disk_ready),
 
 	.par_force(par_on),
@@ -1177,14 +1167,14 @@ iec_drive #(.DRIVES(1)) iec_drive
 
 	.clk_sys(clk_sys),
 
-	.sd_lba(drv1_lba),
-	.sd_blk_cnt(drv1_blk_cnt),
-	.sd_rd(sd_rd[0]),
-	.sd_wr(sd_wr[0]),
-	.sd_ack(sd_ack[0]),
+	.sd_lba(sd_lba),
+	.sd_blk_cnt(sd_blk_cnt),
+	.sd_rd(sd_rd),
+	.sd_wr(sd_wr),
+	.sd_ack(sd_ack),
 	.sd_buff_addr(sd_buff_addr),
 	.sd_buff_dout(sd_buff_dout),
-	.sd_buff_din(drv1_buff_din),
+	.sd_buff_din(sd_buff_din),
 	.sd_buff_wr(sd_buff_wr),
 
 	.rom_addr(load_rom ? (ioctl_addr[15:0] - 16'h4000) : {1'b1,ioctl_addr[14:0]}),
