@@ -37,27 +37,30 @@
 --   sits in the pins' input registers and the capture timing is the same
 --   in every build.  (With four registers taking the four words straight
 --   from the pins, only one could be there; a build whose placement put
---   the others too far away read wrong VIC-X data.)  The core's own reads
---   take fq at the same rising edge as before (sdram.v sampled the pins
---   there, after the data hold time, relying on the floating bus keeping
---   its value), so they get the falling-edge sample half a clock earlier,
---   inside the valid window.
+--   the others too far away read wrong VIC-X data.)  fq_d takes fq on the
+--   next falling edge, so the hop from the pins into the fabric has a whole
+--   clock; the rising-edge users take fq_d.  The core's own reads get the
+--   sample from the falling edge after e5, inside the valid window, at e7
+--   (sdram.v sampled the pins at e6, after the data hold time, relying on
+--   the floating bus keeping its value); the core reads dout at the slot's
+--   end, e8.
 -- * conflict goes high (and stays high) if an owner request starts while a
 --   VIC-X access is running: that would mean an owner whose request does
 --   not start on a slot boundary, in a slot marked slot_ok.
 --
 -- Clocks below are rising edges of clk after the slot starts (e0); the chip
 -- sees each command half a clock later (sd_clk is the inverted clk).
---   e1 ACTIVE, e3 READ/WRITE (+auto precharge), owner data taken at e6.
+--   e1 ACTIVE, e3 READ/WRITE (+auto precharge), owner data in dout at e7.
 --   VIC-X read: e1 ACTIVE, e3-e6 READ col+0..3, e7 PRECHARGE; words taken on
---   the falling edges after e5, e6, e7 and e8; next ACTIVE at e9 at the
+--   the falling edges after e5, e6, e7 and e8 (in rbuf a clock and a half
+--   later, e7-e10); next ACTIVE at e9 at the
 --   earliest (tRAS 95 ns, tRP 32 ns, tRC 127 ns at 63 MHz).
 --
 -- VIC-X port (clk_sys domain, clk_sys = clk / 2, edges on even e): hold
 -- vx_req with vx_we/vx_addr/vx_din/vx_be until vx_ack, which one clk_sys
 -- edge sees.  A read returns the 8 bytes of the 8-byte-aligned block
 -- (vx_addr bits 2-0 ignored) in vx_rdata, byte n in bits 8n+7..8n, valid
--- when vx_rvalid is seen (one clk_sys edge, e10).  A write writes the bytes
+-- when vx_rvalid is seen (one clk_sys edge, e12).  A write writes the bytes
 -- of the word at vx_addr(24 downto 1) that vx_be selects (bit 0 = even
 -- address, data bits 7-0).  vx_addr is an SDRAM byte address: VIC-X reaches
 -- VRAM ($0100000), and for its DMA engine C64 RAM ($0000000) and XRAM (the
@@ -151,7 +154,7 @@ architecture rtl of sdram_vicx is
 	-- VIC-X read phases: bit n is high in the n-th clock after a read's
 	-- start (e(n-1) to e(n)); one bit per read, so a read can start in the
 	-- next slot while the last one's data is still coming
-	signal vxp      : std_logic_vector(9 downto 1) := (others => '0');
+	signal vxp      : std_logic_vector(11 downto 1) := (others => '0');
 	signal rbuf     : std_logic_vector(63 downto 0) := (others => '0');
 	-- the data pins, sampled on every falling edge: the only register that
 	-- reads them, so it goes into the pins' input registers and its timing
@@ -159,6 +162,11 @@ architecture rtl of sdram_vicx is
 	-- read word (if any) it holds
 	signal fq       : std_logic_vector(15 downto 0) := (others => '0');
 	signal fph      : std_logic_vector(8 downto 5) := (others => '0');
+	-- fq a clock later (the next falling edge): the hop from the pins into
+	-- the fabric gets a whole clock; the rising-edge users take fq_d, a half
+	-- clock away but placed next to it
+	signal fq_d     : std_logic_vector(15 downto 0) := (others => '0');
+	signal fph_d    : std_logic_vector(8 downto 5) := (others => '0');
 	signal ack_r    : std_logic := '0';
 	signal rvalid_r : std_logic := '0';
 	signal conflict_r : std_logic := '0';
@@ -221,15 +229,16 @@ begin
 			sd_cmd <= CMD_NOP;
 			dq_oe  <= '0';
 
-			-- (fq: the falling edge half a clock before, where a VIC-X read
-			-- takes its first word on the same command timing)
-			if q = STATE_READ and cur_vx = '0' then
-				dout_r <= fq;
+			-- (fq_d: the sample from the falling edge a clock and a half
+			-- before, where a VIC-X read takes its first word on the same
+			-- command timing; one clock later than sdram.v took the pins)
+			if q = STATE_READ + 1 and cur_vx = '0' then
+				dout_r <= fq_d;
 			end if;
-			if fph(5) = '1' then rbuf(15 downto 0)  <= fq; end if;
-			if fph(6) = '1' then rbuf(31 downto 16) <= fq; end if;
-			if fph(7) = '1' then rbuf(47 downto 32) <= fq; end if;
-			if fph(8) = '1' then rbuf(63 downto 48) <= fq; end if;
+			if fph_d(5) = '1' then rbuf(15 downto 0)  <= fq_d; end if;
+			if fph_d(6) = '1' then rbuf(31 downto 16) <= fq_d; end if;
+			if fph_d(7) = '1' then rbuf(47 downto 32) <= fq_d; end if;
+			if fph_d(8) = '1' then rbuf(63 downto 48) <= fq_d; end if;
 
 			-- the clk_sys edge after the slot's first clock sees ack
 			ack_r <= '0';
@@ -237,9 +246,9 @@ begin
 				ack_r <= '1';
 			end if;
 
-			-- VIC-X read phases; rvalid from e9 to e10
-			vxp <= vxp(8 downto 1) & '0';
-			rvalid_r <= vxp(8) or vxp(9);
+			-- VIC-X read phases; rvalid from e11 to e12
+			vxp <= vxp(10 downto 1) & '0';
+			rvalid_r <= vxp(10) or vxp(11);         -- the last word is in rbuf
 
 			if rst /= 0 then
 				sd_ba <= "00";
@@ -322,8 +331,10 @@ begin
 	process(clk)
 	begin
 		if falling_edge(clk) then
-			fq  <= sd_data;
-			fph <= vxp(8 downto 5);
+			fq    <= sd_data;
+			fph   <= vxp(8 downto 5);
+			fq_d  <= fq;
+			fph_d <= fph;
 		end if;
 	end process;
 
