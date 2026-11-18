@@ -32,9 +32,16 @@
 -- * A VIC-X read is four single-word READs on consecutive clocks in one
 --   open row, then a PRECHARGE: 8 bytes in one slot.  Its words follow each
 --   other on the data bus, so each is taken on the falling edge of clk, in
---   the middle of its valid window.  (The core's own reads are taken on a
---   rising edge after the chip's data hold time; that works only because
---   the bus floats and keeps its value afterwards, so VIC-X cannot use it.)
+--   the middle of its valid window.
+-- * One register (fq) samples the data pins, on every falling edge, so it
+--   sits in the pins' input registers and the capture timing is the same
+--   in every build.  (With four registers taking the four words straight
+--   from the pins, only one could be there; a build whose placement put
+--   the others too far away read wrong VIC-X data.)  The core's own reads
+--   take fq at the same rising edge as before (sdram.v sampled the pins
+--   there, after the data hold time, relying on the floating bus keeping
+--   its value), so they get the falling-edge sample half a clock earlier,
+--   inside the valid window.
 -- * conflict goes high (and stays high) if an owner request starts while a
 --   VIC-X access is running: that would mean an owner whose request does
 --   not start on a slot boundary, in a slot marked slot_ok.
@@ -146,6 +153,12 @@ architecture rtl of sdram_vicx is
 	-- next slot while the last one's data is still coming
 	signal vxp      : std_logic_vector(9 downto 1) := (others => '0');
 	signal rbuf     : std_logic_vector(63 downto 0) := (others => '0');
+	-- the data pins, sampled on every falling edge: the only register that
+	-- reads them, so it goes into the pins' input registers and its timing
+	-- does not change from one build to the next; fph says which VIC-X
+	-- read word (if any) it holds
+	signal fq       : std_logic_vector(15 downto 0) := (others => '0');
+	signal fph      : std_logic_vector(8 downto 5) := (others => '0');
 	signal ack_r    : std_logic := '0';
 	signal rvalid_r : std_logic := '0';
 	signal conflict_r : std_logic := '0';
@@ -208,9 +221,15 @@ begin
 			sd_cmd <= CMD_NOP;
 			dq_oe  <= '0';
 
+			-- (fq: the falling edge half a clock before, where a VIC-X read
+			-- takes its first word on the same command timing)
 			if q = STATE_READ and cur_vx = '0' then
-				dout_r <= sd_data;
+				dout_r <= fq;
 			end if;
+			if fph(5) = '1' then rbuf(15 downto 0)  <= fq; end if;
+			if fph(6) = '1' then rbuf(31 downto 16) <= fq; end if;
+			if fph(7) = '1' then rbuf(47 downto 32) <= fq; end if;
+			if fph(8) = '1' then rbuf(63 downto 48) <= fq; end if;
 
 			-- the clk_sys edge after the slot's first clock sees ack
 			ack_r <= '0';
@@ -297,14 +316,14 @@ begin
 		end if;
 	end process;
 
-	-- VIC-X read words, each in the middle of its valid window
+	-- every falling edge: the data pins, in the middle of a word's valid
+	-- window, and which VIC-X word that is (moved into rbuf on the next
+	-- rising edge, in time for rvalid)
 	process(clk)
 	begin
 		if falling_edge(clk) then
-			if vxp(5) = '1' then rbuf(15 downto 0)  <= sd_data; end if;
-			if vxp(6) = '1' then rbuf(31 downto 16) <= sd_data; end if;
-			if vxp(7) = '1' then rbuf(47 downto 32) <= sd_data; end if;
-			if vxp(8) = '1' then rbuf(63 downto 48) <= sd_data; end if;
+			fq  <= sd_data;
+			fph <= vxp(8 downto 5);
 		end if;
 	end process;
 
