@@ -710,7 +710,7 @@ generic map (
 	CAP_SPR     => 128,
 	CAP_SPRLINE => 32,
 	CAP_FEAT    => x"1F",
-	CAP_BLIT    => x"0F",          -- optional blitter operations: expand, remap, scaled, direction
+	CAP_BLIT    => x"1F",          -- optional blitter operations: all five
 	EXT_VRAM    => true
 )
 port map (
