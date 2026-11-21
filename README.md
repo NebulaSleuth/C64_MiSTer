@@ -1,3 +1,22 @@
+# C64X: the MiSTer C64 core with VIC-X
+
+This branch (`vicx`) adds VIC-X, a graphics and memory extension, to the
+MiSTer Commodore 64 core; the core is renamed C64X and keeps one drive (#8)
+plus drive #9. VIC-X's VHDL lives in its own repository, which the Quartus
+project expects checked out next to this one:
+
+    git clone https://github.com/NebulaSleuth/VIC-X.git
+    git clone -b vicx https://github.com/NebulaSleuth/C64_MiSTer.git
+
+Then build `C64.qpf` in Quartus 17.0 as usual. VIC-X's own VHDL is in
+`../VIC-X/hdl` (listed in `files.qip`); the VIC-X port of the SDRAM
+controller is `rtl/sdram_vicx.vhd`. The specification is at
+<https://extrastrength.com/vic-x-docs.html>. Like the rest of the core,
+the VIC-X changes are under the GNU General Public License, version 2 or
+later. This is not an official MiSTer release.
+
+---
+
 # C64 for [MiSTer](https://github.com/MiSTer-devel/Main_MiSTer/wiki)
 
 Based on FPGA64 by Peter Wendrich with heavy later modifications by different people.
