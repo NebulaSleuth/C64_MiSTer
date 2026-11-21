@@ -1,8 +1,8 @@
 # C64X: the MiSTer C64 core with VIC-X
 
 This branch (`vicx`) adds VIC-X, a graphics and memory extension, to the
-MiSTer Commodore 64 core; the core is renamed C64X and keeps one drive (#8)
-plus drive #9. VIC-X's VHDL lives in its own repository, which the Quartus
+MiSTer Commodore 64 core, renamed C64X, with drives 8 and 9.
+VIC-X's VHDL lives in its own repository, which the Quartus
 project expects checked out next to this one:
 
     git clone https://github.com/NebulaSleuth/VIC-X.git
