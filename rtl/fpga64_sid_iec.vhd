@@ -711,7 +711,7 @@ generic map (
 	CAP_SPRLINE => 32,
 	CAP_FEAT    => x"1F",
 	CAP_BLIT    => x"1F",          -- optional blitter operations: all five
-	CAP_FEAT2   => x"60",          -- v2: maths unit (X6), port offsets (X7)
+	CAP_FEAT2   => x"68",          -- v2: opaque colour 0 (X4), maths unit (X6), port offsets (X7)
 	EXT_VRAM    => true
 )
 port map (
