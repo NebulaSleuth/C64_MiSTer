@@ -1272,6 +1272,9 @@ always @(posedge clk_sys) begin
 	end
 end
 
+// VIC-X v2 hires layers (X1): two pixels per C64 pixel, so the pixel rate
+// is 2x (every 4 clk64); a lores pixel is sent twice.  HQ2x-160 keeps its
+// rate of one pixel in two C64 pixels.
 reg ce_pix;
 always @(posedge CLK_VIDEO) begin
 	reg [2:0] div;
@@ -1279,7 +1282,7 @@ always @(posedge CLK_VIDEO) begin
 
 	div <= div + 1'b1;
 	if(&div) lores <= ~lores;
-	ce_pix <= (~lores | ~hq2x160) && !div;
+	ce_pix <= hq2x160 ? (lores && !div) : !div[1:0];
 end
 
 wire scandoubler = status[10:8] || forced_scandoubler;
@@ -1499,7 +1502,7 @@ drv_overlay drv_ovl (
 reg [2:0] ovl_color;
 always @(posedge CLK_VIDEO) ovl_color <= tape_ovl_color | drv_ovl_color;
 
-video_mixer #(.GAMMA(1)) video_mixer
+video_mixer #(.GAMMA(1), .LINE_LENGTH(1024)) video_mixer
 (
 	.CLK_VIDEO(CLK_VIDEO),
 
