@@ -292,6 +292,7 @@ signal vicRasterY_d : unsigned(8 downto 0);
 signal vicColorBg   : std_logic;
 signal vicColorWin  : std_logic;
 signal vicColorBorder : std_logic;
+signal vicx_nobadl : std_logic;          -- VIC-X (X8): no badlines, VIC-II graphics hidden
 signal vicx_pix     : std_logic;
 signal vicx_halt    : std_logic;
 signal win_hit_i    : std_logic;
@@ -635,6 +636,7 @@ port map (
 	colorBg => vicColorBg,
 	colorWin => vicColorWin,
 	colorBorder => vicColorBorder,
+	nobadl      => vicx_nobadl,
 	debugY => vicRasterY,
 
 	irq_n => irq_vic
@@ -711,7 +713,7 @@ generic map (
 	CAP_SPRLINE => 32,
 	CAP_FEAT    => x"1F",
 	CAP_BLIT    => x"1F",          -- optional blitter operations: all five
-	CAP_FEAT2   => x"7F",          -- v2: hires layers (X1), 2-bit bitmaps (X2), text layers (X3), opaque colour 0 (X4), pixel blitter (X5), maths unit (X6), port offsets (X7)
+	CAP_FEAT2   => x"FF",          -- v2: hires layers (X1), 2-bit bitmaps (X2), text layers (X3), opaque colour 0 (X4), pixel blitter (X5), maths unit (X6), port offsets (X7), no badlines (X8)
 	EXT_VRAM    => true
 )
 port map (
@@ -736,6 +738,7 @@ port map (
 	vic_bg      => vicColorBg,
 	vic_win     => vicColorWin,
 	vic_border  => vicColorBorder,
+	vic_nobadl  => vicx_nobadl,
 	rgb_out     => vicx_rgb_out,
 	vx_req      => vx_req,
 	vx_we       => vx_we,
