@@ -75,6 +75,8 @@ localparam CONF_STR = {
 	"O[77:76],Mount Write Protected,Off,#8,#9,#8 & #9;",
 	"-;",
 	"F1,PRGCRTREUTAP;",
+	"FC4,BIN,VIC-X BASIC image;",
+	"O[99],VIC-X BASIC,Off,On;",
 	"hAdBR[61],Save cartridge;",
 	"hAO[62],Autosave,Off,On;",
 	"h3-;",
@@ -273,6 +275,21 @@ end
 reg ntsc_sys1 = 0, ntsc = 0;
 reg reset_n;
 reg reset_wait = 0;
+
+// VIC-X BASIC installed by the host (VIC-X notes/v2-plan.md section 1.4).
+// The image is a load address, then the wedge as it sits in RAM ($9800-$CEFF);
+// the 12 bytes at $C000 are its vector block.  With "VIC-X BASIC" on, after
+// every reset and after the image loads, the core copies it into C64 RAM at
+// the next $FFCF (READY waiting for input), then the 12 bytes to $0300, last,
+// so the wedge only goes live when it is complete.  The wedge lowers BASIC's
+// top of memory itself.  The HPS download waits during the copy, so a
+// "Reset & Run PRG" goes in after it.
+reg        vxb_valid = 0;
+reg        vxb_pending = 0;
+reg        vxb_busy = 0;
+reg [15:0] vxb_load;
+reg [15:0] vxb_len;
+
 reg ntsc_prev = 0;
 
 always @(posedge clk_sys) begin
@@ -409,7 +426,7 @@ hps_io #(.CONF_STR(CONF_STR), .VDNUM(2), .BLKSZ(1)) hps_io
 	.ioctl_upload(ioctl_upload),
 	.ioctl_din(ioctl_din),
 	.ioctl_rd(ioctl_rd),
-	.ioctl_wait(ioctl_req_wr|ioctl_req_rd|reset_wait|tape_ioctl_wait)
+	.ioctl_wait(ioctl_req_wr|ioctl_req_rd|reset_wait|tape_ioctl_wait|vxb_busy)
 );
 
 wire load_prg   = ioctl_index == 'h01;
@@ -419,6 +436,7 @@ wire load_tap   = ioctl_index == 'hC1;
 wire load_flt   = ioctl_index == 7;
 wire load_rom   = ioctl_index == 8;
 wire load_c1581 = ioctl_index == 9;
+wire load_vxb   = ioctl_index == 4;	// VIC-X BASIC image (basic/build/vxbasic.bin)
 
 wire game;
 wire exrom;
@@ -614,6 +632,8 @@ reg  [7:0] io_cycle_data;
 localparam TAP_ADDR = 25'h0400000;
 localparam REU_ADDR = 25'h1000000;
 localparam CRT_ADDR = 25'h0200000;
+localparam VXB_ADDR = 25'h0100000;	// VIC-X BASIC image (free SDRAM below CRT_ADDR)
+
 
 wire cart_ezfl = cart_attached && (cart_id == 32 || cart_id ==33);
 reg ext_crt = 0;
@@ -632,6 +652,12 @@ always @(posedge clk_sys) begin
 	reg [15:0] cart_blk_len;
 	reg  [3:0] cart_hdr_cnt;
 	reg  [7:0] cart_id_hi;
+	reg  [1:0] vxb_phase;
+	reg        vxb_rd_en;
+	reg  [2:0] vxb_rdc;
+	reg  [7:0] vxb_byte;
+	reg [15:0] vxb_cnt;
+	reg [15:0] vxb_src, vxb_dst;
 
 	old_download <= ioctl_download;
 	io_cycleD <= io_cycle;
@@ -657,7 +683,29 @@ always @(posedge clk_sys) begin
 		end
 	end
 	
-	if (io_cycle) {io_cycle_ce, io_cycle_we, ioctl_rd_en} <= 0;
+	if (vxb_busy & ~ioctl_req_wr & ~ioctl_req_rd & ~io_cycle & io_cycleD) begin
+		if (vxb_phase == 0) begin	// read the next byte of the image
+			io_cycle_addr <= VXB_ADDR + vxb_src;
+			vxb_rd_en <= 1;
+			vxb_phase <= 1;
+		end
+		else if (vxb_phase == 2) begin	// write it to C64 RAM
+			io_cycle_we <= 1;
+			io_cycle_addr <= {9'd0, vxb_dst};
+			io_cycle_data <= vxb_byte;
+			vxb_phase <= 0;
+			vxb_cnt <= vxb_cnt + 1'd1;
+			if (vxb_cnt == vxb_len + 16'd11) vxb_busy <= 0;
+		end
+	end
+
+	if (io_cycle) {io_cycle_ce, io_cycle_we, ioctl_rd_en, vxb_rd_en} <= 0;
+
+	vxb_rdc <= {vxb_rdc[1:0], io_cycle & io_cycle_ce & vxb_rd_en};
+	if (vxb_rdc[2]) begin
+		vxb_byte <= sdram_data;
+		vxb_phase <= 2;
+	end
 
 	if (ioctl_rd) begin
 		if(ioctl_addr == 0) ioctl_load_addr <= CRT_ADDR;
@@ -719,6 +767,38 @@ always @(posedge clk_sys) begin
 			if (ioctl_addr == 0) ioctl_load_addr <= REU_ADDR;
 			ioctl_req_wr <= 1;
 		end
+
+		if (load_vxb) begin
+			if      (ioctl_addr == 0) begin vxb_load[7:0]  <= ioctl_data; ioctl_load_addr <= VXB_ADDR; end
+			else if (ioctl_addr == 1) vxb_load[15:8] <= ioctl_data;
+			else begin
+				ioctl_req_wr <= 1;
+				vxb_len <= ioctl_addr[15:0] - 16'd1;
+			end
+		end
+	end
+
+	// the image loaded: keep it if it covers the vector block at $C000-$C00B
+	if (old_download & ~ioctl_download & load_vxb) begin
+		vxb_valid <= vxb_load <= 16'hC000 && {1'b0, vxb_load} + {1'b0, vxb_len} >= 17'h0C00C
+		             && {1'b0, vxb_load} + {1'b0, vxb_len} <= 17'h10000;
+		vxb_pending <= status[99];
+	end
+	if (~reset_n) vxb_pending <= status[99];
+	if (vxb_pending & vxb_valid & reset_n & c64_addr == 16'hFFCF & ~erasing & ~inj_meminit & ~vxb_busy) begin
+		vxb_pending <= 0;
+		vxb_busy <= 1;
+		vxb_cnt <= 0;
+		vxb_phase <= 0;
+	end
+	// byte n: the image's byte n to load + n, then the vector block to $0300
+	if (vxb_cnt < vxb_len) begin
+		vxb_src <= vxb_cnt;
+		vxb_dst <= vxb_load + vxb_cnt;
+	end
+	else begin
+		vxb_src <= 16'hC000 - vxb_load + (vxb_cnt - vxb_len);
+		vxb_dst <= 16'h0300 + (vxb_cnt - vxb_len);
 	end
 	
 	if (old_download != ioctl_download && load_crt) begin
