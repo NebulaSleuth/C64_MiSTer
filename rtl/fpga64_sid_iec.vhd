@@ -292,7 +292,12 @@ signal vicRasterY_d : unsigned(8 downto 0);
 signal vicColorBg   : std_logic;
 signal vicColorWin  : std_logic;
 signal vicColorBorder : std_logic;
-signal vicx_nobadl : std_logic;          -- VIC-X (X8): no badlines, VIC-II graphics hidden
+signal vicx_nobadl : std_logic;          -- VIC-X (X8): no badlines
+signal vicx_hidegfx : std_logic;         -- VIC-X (X8, Kawari hires): VIC-II graphics hidden
+signal vicx_kw     : std_logic;          -- VIC-X Kawari front-end unlocked
+signal vicx_kw_irqf : std_logic;         -- its $D019 bit 4
+signal vicx_kw_irqe : std_logic;         -- its $D01A bit 4
+signal vic_kw_merge : unsigned(7 downto 0);
 signal vicx_pix     : std_logic;
 signal vicx_halt    : std_logic;
 signal win_hit_i    : std_logic;
@@ -637,6 +642,7 @@ port map (
 	colorWin => vicColorWin,
 	colorBorder => vicColorBorder,
 	nobadl      => vicx_nobadl,
+	hidegfx     => vicx_hidegfx,
 	debugY => vicRasterY,
 
 	irq_n => irq_vic
@@ -679,7 +685,15 @@ vicx_rd <= '1' when sysCycle = CYCLE_CPUC and cpuHasBus = '1' and cpuWe = '0' el
 vicx_reset <= reset or not vicx_enable;
 
 cs_vic_ii <= cs_vic and not vicx_claim;
-cpuDi <= unsigned(vicx_dout) when vicx_claim = '1' else cpuDi_bus;
+-- the Kawari front-end's DMA IRQ is bit 4 of $D019/$D01A while it is
+-- unlocked (VIC-X keeps it and sees the writes); $D030 is VIC-X's then
+-- (it claims the access, so the turbo register never sees it)
+vic_kw_merge <= (cpuDi_bus(7) or (vicx_kw_irqf and vicx_kw_irqe)) & cpuDi_bus(6 downto 5) & vicx_kw_irqf & cpuDi_bus(3 downto 0)
+                    when cpuAddr(7 downto 0) = x"19" else
+                cpuDi_bus(7 downto 5) & vicx_kw_irqe & cpuDi_bus(3 downto 0);
+cpuDi <= unsigned(vicx_dout) when vicx_claim = '1' else
+         vic_kw_merge when vicx_kw = '1' and cs_vic = '1' and (cpuAddr(7 downto 0) = x"19" or cpuAddr(7 downto 0) = x"1A") else
+         cpuDi_bus;
 
 -- line and frame strobes from the VIC-II's raster counter
 process(clk32)
@@ -711,7 +725,7 @@ generic map (
 	VRAM_BITS   => 17,
 	CAP_SPR     => 128,
 	CAP_SPRLINE => 32,
-	CAP_FEAT    => x"1F",
+	CAP_FEAT    => x"5F",          -- v1 features and the Kawari front-end (bit 6)
 	CAP_BLIT    => x"1F",          -- optional blitter operations: all five
 	CAP_FEAT2   => x"FF",          -- v2: hires layers (X1), 2-bit bitmaps (X2), text layers (X3), opaque colour 0 (X4), pixel blitter (X5), maths unit (X6), port offsets (X7), no badlines (X8)
 	EXT_VRAM    => true
@@ -739,6 +753,11 @@ port map (
 	vic_win     => vicColorWin,
 	vic_border  => vicColorBorder,
 	vic_nobadl  => vicx_nobadl,
+	vic_hidegfx => vicx_hidegfx,
+	kw_unlocked => vicx_kw,
+	kw_irq_flag => vicx_kw_irqf,
+	kw_irq_en   => vicx_kw_irqe,
+	vic_bank    => std_logic_vector(vicAddr(15 downto 14)),
 	rgb_out     => vicx_rgb_out,
 	vx_req      => vx_req,
 	vx_we       => vx_we,
