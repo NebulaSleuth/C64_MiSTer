@@ -726,7 +726,7 @@ generic map (
 	CAP_SPR     => 128,
 	CAP_SPRLINE => 32,
 	CAP_FEAT    => x"5F",          -- v1 features and the Kawari front-end (bit 6)
-	CAP_BLIT    => x"1F",          -- optional blitter operations: all five
+	CAP_BLIT    => x"5F",          -- optional blitter operations: all five, start fractions (bit 6)
 	CAP_FEAT2   => x"FF",          -- v2: hires layers (X1), 2-bit bitmaps (X2), text layers (X3), opaque colour 0 (X4), pixel blitter (X5), maths unit (X6), port offsets (X7), no badlines (X8)
 	EXT_VRAM    => true
 )
