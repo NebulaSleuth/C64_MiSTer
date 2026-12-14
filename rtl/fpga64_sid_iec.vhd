@@ -294,6 +294,11 @@ signal vicColorWin  : std_logic;
 signal vicColorBorder : std_logic;
 signal vicx_pix     : std_logic;
 signal vicx_halt    : std_logic;
+signal vicx_port_rdy: std_logic_vector(1 downto 0);
+signal vicx_pw      : std_logic;
+signal vicx_pw_hold : std_logic := '0';
+signal vicx_pw_n    : unsigned(7 downto 0) := (others => '0');
+signal cpu_rdy      : std_logic;
 signal win_hit_i    : std_logic;
 signal cpu_ba       : std_logic;    -- BA as the CPU sees it: the VIC-II's, and VIC-X DMA
 signal vic_hsync    : std_logic;
@@ -673,7 +678,38 @@ end generate;
 -- so a read held by BA does not step a port twice.
 vicx_cs <= cs_vic and vicx_enable;
 vicx_wr <= '1' when sysCycle = CYCLE_CPUC and cpuHasBus = '1' and cpuWe = '1' else '0';
-vicx_rd <= '1' when sysCycle = CYCLE_CPUC and cpuHasBus = '1' and cpuWe = '0' else '0';
+vicx_rd <= '1' when sysCycle = CYCLE_CPUC and cpuHasBus = '1' and cpuWe = '0' and vicx_pw = '0' else '0';
+
+-- A read of a data port (P0_DATA $D04F, P1_DATA $D053) waits for its byte.
+-- VIC-X fetches a port's 8-byte block from the SDRAM ahead of the reads, but a
+-- read right after the port's address was set, or while the blitter's writes
+-- are queued before the fetch, can come first, and would get $FF.  VIC-X says
+-- when the byte is there (port_rdy); until then the read is not strobed and
+-- the CPU is held by RDY and repeats it in the next cycle.  A read that has
+-- waited 255 cycles is made anyway.  The REU's own accesses (dma_active) are
+-- not held: it does not stop for RDY.
+vicx_pw <= '1' when vicx_cs = '1' and vicx_claim = '1' and cpuHasBus = '1' and cpuWe = '0' and dma_active = '0'
+                    and ((cpuAddr(7 downto 0) = x"4F" and vicx_port_rdy(0) = '0')
+                      or (cpuAddr(7 downto 0) = x"53" and vicx_port_rdy(1) = '0'))
+                    and vicx_pw_n /= x"FF" else '0';
+process(clk32)
+begin
+	if rising_edge(clk32) then
+		if sysCycle = CYCLE_CPUC then
+			vicx_pw_hold <= vicx_pw;
+			if vicx_pw = '1' then
+				vicx_pw_n <= vicx_pw_n + 1;
+			else
+				vicx_pw_n <= (others => '0');
+			end if;
+		end if;
+		if reset = '1' then
+			vicx_pw_hold <= '0';
+			vicx_pw_n <= (others => '0');
+		end if;
+	end if;
+end process;
+cpu_rdy <= cpu_ba and not vicx_pw_hold;
 vicx_reset <= reset or not vicx_enable;
 
 cs_vic_ii <= cs_vic and not vicx_claim;
@@ -710,7 +746,7 @@ generic map (
 	CAP_SPR     => 128,
 	CAP_SPRLINE => 32,
 	CAP_FEAT    => x"1F",
-	CAP_BLIT    => x"5F",          -- optional blitter operations: all five, start fractions (bit 6)
+	CAP_BLIT    => x"DF",          -- optional blitter operations: all five, start fractions (bit 6), DMA fault and protected lists (bit 7)
 	EXT_VRAM    => true
 )
 port map (
@@ -745,6 +781,7 @@ port map (
 	vx_rdata    => vx_rdata,
 	vx_rvalid   => vx_rvalid,
 	vx_miss     => vx_miss,
+	port_rdy    => vicx_port_rdy,
 	cpu_halt    => vicx_halt,
 	bus_addr    => std_logic_vector(cpuAddr),
 	win_hit     => win_hit_i,
@@ -980,7 +1017,7 @@ port map (
 	nmi_n => irq_cia2 and nmi_n,
 	nmi_ack => nmi_ack,
 	irq_n => irq_cia1 and irq_vic and irq_n and irq_ext_n and not vicx_irq,
-	rdy => cpu_ba,
+	rdy => cpu_rdy,
 
 	di => cpuDi,
 	addr => cpuAddr_pre,
