@@ -294,6 +294,7 @@ signal vicColorWin  : std_logic;
 signal vicColorBorder : std_logic;
 signal vicx_pix     : std_logic;
 signal vicx_halt    : std_logic;
+signal vicx_halt_s  : std_logic := '0';
 signal vicx_port_rdy: std_logic_vector(1 downto 0);
 signal vicx_pw      : std_logic;
 signal vicx_pw_hold : std_logic := '0';
@@ -736,8 +737,22 @@ vicx_rgb_in <= std_logic_vector(vic_r & vic_g & vic_b);
 
 -- a VIC-X DMA transfer that touches C64 RAM holds the CPU like BA does (the
 -- 6510 stops at its next read cycle); the transfer itself goes through
--- VIC-X's SDRAM port
-cpu_ba <= baLoc and not vicx_halt;
+-- VIC-X's SDRAM port.  VIC-X raises and drops its halt at any clock, so it
+-- is taken once a cycle, a state before cpuHasBus is decided: RDY and
+-- cpuHasBus then agree for the whole cycle.  With the halt used as it came,
+-- one dropped in the middle of a cycle let the CPU go on in a cycle in
+-- which it did not have the bus; a read from ROM then got the RAM under it
+-- (an interrupt in the KERNAL while a copy from C64 RAM ended, with turbo
+-- on: tests/hw/turbo_irq.s in the VIC-X repository).
+process(clk32)
+begin
+	if rising_edge(clk32) then
+		if sysCycle = CYCLE_VIC2 then
+			vicx_halt_s <= vicx_halt;
+		end if;
+	end if;
+end process;
+cpu_ba <= baLoc and not vicx_halt_s;
 vicx_win_hit <= win_hit_i and cpuHasBus;
 
 vicx: entity work.vicx
