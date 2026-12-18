@@ -65,6 +65,8 @@ entity fpga64_buslogic is
 		-- VIC-X: an XRAM window takes this CPU access (it goes to RAM)
 		win_hit     : in std_logic := '0';
 
+		romData_o   : out unsigned(7 downto 0);   -- BASIC / KERNAL at cpuAddr, a clock after it
+
 		systemWe    : out std_logic;
 		systemAddr  : out unsigned(15 downto 0);
 		dataToCpu   : out unsigned(7 downto 0);
@@ -198,6 +200,7 @@ begin
 				  romData_c64;
 
 	charData <= charData_jap when c64jap_ena = '1' else charData_std;
+	romData_o <= unsigned(romData);
 
 	process(clk)
 	begin

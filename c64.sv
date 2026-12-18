@@ -159,8 +159,9 @@ localparam CONF_STR = {
 	"O[3],Swap Joysticks,No,Yes;",
 	"O[88:87],SNAC Joystick,Disabled,Joy 1,Joy 2;",
 	"-;",
-	"O[47:46],Turbo mode,Off,C128,Smart;",
-	"d6O[49:48],Turbo speed,2x,3x,4x;",
+	"O[47:46],Turbo mode,Off,C128/TurboEnable,Smart,U64 Registers;",
+	"d6O[103:100],Turbo speed,16 MHz,14 MHz,12 MHz,10 MHz,8 MHz,6 MHz,4 MHz,3 MHz,2 MHz;",
+	"d6O[104],Badline timing,On,Off;",
 	"-;",
 	"R[0],Reset;",
 	"R[17],Reset & Detach Cartridge;",
@@ -882,12 +883,60 @@ wire [7:0] sdram_data;
 wire       sdram_slot, sdram_vx_ok;
 wire       vx_ack, vx_rvalid, sdram_conflict;
 wire[63:0] vx_rdata;
+
 wire       vx_req, vx_we, vx_miss;
 wire       vicx_win_hit;
 wire[24:0] vicx_win_addr;
 wire[24:0] vx_addr;
 wire[15:0] vx_din;
 wire [1:0] vx_be;
+// C64 RAM is block RAM (rtl/c64_ram.sv): the main port's accesses under
+// $0010000 and VIC-X's DMA into C64 RAM go there, not to the SDRAM, and the
+// fast CPU has its own port
+wire [24:0] sdm_addr = io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : vicx_win_hit ? vicx_win_addr : cart_addr;
+wire        sdm_ce   = io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce;
+wire        sdm_we   = io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we;
+wire  [7:0] sdm_din  = io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) : ext_cycle ? reu_ram_dout : cart_wrdata;
+wire        sdm_hit;
+wire  [7:0] sdram_dout;
+wire        sd_vx_req, sd_vx_ack, sd_vx_rvalid;
+wire [63:0] sd_vx_rdata;
+wire [15:0] fram_addr;
+wire        fram_we;
+wire  [7:0] fram_din;
+wire  [7:0] fram_q;
+
+c64_ram c64_ram
+(
+	.clk(clk_sys),
+
+	.a_addr(fram_addr),
+	.a_we(fram_we),
+	.a_din(fram_din),
+	.a_q(fram_q),
+
+	.m_addr(sdm_addr),
+	.m_ce(sdm_ce),
+	.m_we(sdm_we),
+	.m_din(sdm_din),
+	.m_hit(sdm_hit),
+	.sd_dout(sdram_dout),
+	.m_dout(sdram_data),
+
+	.vx_req(vx_req),
+	.vx_we(vx_we),
+	.vx_addr(vx_addr),
+	.vx_din(vx_din),
+	.vx_be(vx_be),
+	.vx_ack(vx_ack),
+	.vx_rdata(vx_rdata),
+	.vx_rvalid(vx_rvalid),
+
+	.sd_vx_req(sd_vx_req),
+	.sd_vx_ack(sd_vx_ack),
+	.sd_vx_rdata(sd_vx_rdata),
+	.sd_vx_rvalid(sd_vx_rvalid)
+);
 sdram_vicx sdram
 (
 	.sd_addr(SDRAM_A),
@@ -903,25 +952,26 @@ sdram_vicx sdram
 	.clk(clk64),
 	.init(~pll_locked),
 	.refresh(refresh),
-	// VIC-X XRAM windows: the CPU's (or the REU's) access goes to XRAM
-	.addr( io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : vicx_win_hit ? vicx_win_addr : cart_addr ),
-	.ce  ( io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce     ),
-	.we  ( io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we     ),
-	.din ( io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) : ext_cycle ? reu_ram_dout : cart_wrdata ),
-	.dout( sdram_data ),
+	// VIC-X XRAM windows: the CPU's (or the REU's) access goes to XRAM;
+	// C64 RAM is c64_ram's
+	.addr( sdm_addr ),
+	.ce  ( sdm_ce & ~sdm_hit ),
+	.we  ( sdm_we ),
+	.din ( sdm_din ),
+	.dout( sdram_dout ),
 
 	.slot_start(sdram_slot),
 	.slot_ok(sdram_vx_ok),
 
 	// VIC-X's VRAM
-	.vx_req(vx_req),
+	.vx_req(sd_vx_req),
 	.vx_we(vx_we),
 	.vx_addr(vx_addr),
 	.vx_din(vx_din),
 	.vx_be(vx_be),
-	.vx_ack(vx_ack),
-	.vx_rdata(vx_rdata),
-	.vx_rvalid(vx_rvalid),
+	.vx_ack(sd_vx_ack),
+	.vx_rdata(sd_vx_rdata),
+	.vx_rvalid(sd_vx_rvalid),
 	.conflict(sdram_conflict)
 );
 
@@ -955,8 +1005,17 @@ fpga64_sid_iec fpga64
 	.pause_out(c64_pause),
 	.bios(status[15:14]),
 	
-	.turbo_mode({status[47] & ~disk_access, status[46]}),
-	.turbo_speed(status[49:48]),
+	// the Ultimate's turbo (rtl/u64turbo.vhd); the menu's speed as an index of
+	// the Ultimate's table: 16 MHz is 9, 2 MHz is 1
+	.turbo_mode(status[47:46]),
+	.turbo_idx(status[103:100] > 4'd8 ? 4'd1 : 4'd9 - status[103:100]),
+	.turbo_bl(~status[104]),
+	.disk_access(disk_access),
+
+	.fram_addr(fram_addr),
+	.fram_we(fram_we),
+	.fram_din(fram_din),
+	.fram_q(fram_q),
 
 	.ps2_key(key),
 	.kbd_reset((~reset_n & ~status[1]) | reset_keys),
