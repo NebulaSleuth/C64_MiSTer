@@ -31,7 +31,8 @@
 -- 100 PHI2 cycles, so the KERNAL's serial code works at every speed.
 --
 -- Speed out: n = CPU cycles a PHI2 cycle (the VICE model's numbers: 47 and
--- 63 for 48 and 64 MHz), capped at MAX_N, which is what the core can make;
+-- 63 for 48 and 64 MHz), capped at MAX_N, which is what the core can make
+-- (32: fpga64_sid_iec.vhd);
 -- $D031 reads back what was written.  The outputs change only at a PHI2
 -- edge (phi2 = 1 for one clock at the end of each C64 cycle).
 --

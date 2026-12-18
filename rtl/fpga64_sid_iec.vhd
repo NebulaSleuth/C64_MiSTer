@@ -44,6 +44,7 @@ use work.vicx_pkg.all;
 entity fpga64_sid_iec is
 port(
 	clk32       : in  std_logic;
+	clk64       : in  std_logic;    -- twice clk32, in phase: the fast CPU's memories
 	reset_n     : in  std_logic;
 	bios        : in  std_logic_vector(1 downto 0);
 	
@@ -264,7 +265,7 @@ signal cpu_en_cyc   : std_logic;    -- ... and it ends a CPU cycle
 signal cpu_cyc_s    : std_logic_vector(1 downto 0);
 
 -- the fast CPU (the Ultimate's turbo): see "6510 CPU / DMA"
-signal t_n          : natural range 1 to 16;
+signal t_n          : natural range 1 to 32;
 signal t_bl         : std_logic;
 signal t_engine     : std_logic;
 signal t_claim      : std_logic;
@@ -274,10 +275,9 @@ signal f_on         : std_logic;    -- the fast CPU runs in this C64 cycle
 signal f_ram        : std_logic;    -- the CPU's access is C64 RAM (fast)
 signal f_rom        : std_logic;    -- ... BASIC or KERNAL ROM (fast)
 signal f_cls        : std_logic;    -- ... fast, and the fast CPU runs
-signal f_acc        : natural range 0 to 47 := 0;
+signal f_acc        : natural range 0 to 63 := 0;
 signal f_tok        : std_logic := '0';
 signal f_go         : std_logic;
-signal f_en         : std_logic := '0';
 signal f_rdy        : std_logic;
 signal f_busy       : std_logic;
 signal f_di         : unsigned(7 downto 0);
@@ -542,6 +542,7 @@ port map (
 buslogic: entity work.fpga64_buslogic
 port map (
 	clk => clk32,
+	romclk => clk64,
 	reset => reset,
 	bios => bios,
 
@@ -1071,11 +1072,11 @@ end process;
 -- makes one access a C64 cycle, in the bus cycle (CYCLE_CPUC), as ever.
 -- With turbo on, an access to C64 RAM or to BASIC or KERNAL ROM is a fast
 -- cycle: C64 RAM is block RAM (c64_ram.sv, port A, fram_*) and the ROMs are
--- block RAM, so the CPU can make one every two clocks (16 a C64 cycle),
--- paced to u64turbo's n by f_acc.  The T65 puts out its next address at the
--- clock edge that ends an enabled clock; the memories take it at the next
--- edge and their data is there in the clock after, which is the next enabled
--- clock (f_en).  Every other access (I/O, colour RAM, cartridge ROM and I/O,
+-- block RAM read on clk64, so the CPU can make one every clock (32 a C64
+-- cycle), paced to u64turbo's n by f_acc.  The T65 puts out its next address
+-- at the clk32 edge that ends an enabled clock; the memories take it at the
+-- clk64 edge half a clock later and their data is there at the clock's end,
+-- where the T65, enabled in that clock (f_go), takes it.  Every other access (I/O, colour RAM, cartridge ROM and I/O,
 -- char ROM, VIC-X's XRAM windows, Ultimax) waits for the bus cycle, and it
 -- takes it only with the bus (cpuHasBus, which then follows BA alone):
 -- as on the Ultimate, "the rest of the PHI2 cycle, or the next cycle".
@@ -1131,7 +1132,7 @@ end process;
 f_cls  <= f_on and (f_ram or f_rom);
 f_rdy  <= (baLoc or not t_bl) and not vicx_halt_s;
 f_busy <= cpu_cyc_s(0) or cpu_cyc_s(1) or enableCpu;
-f_go   <= f_cls and f_tok and not f_en and not f_busy and (cpuWe_pre or f_rdy);
+f_go   <= f_cls and f_tok and not f_busy and (cpuWe_pre or f_rdy);
 f_di   <= romData when f_rom = '1' else fram_q;
 
 fram_addr <= cpuAddr_pre;
@@ -1139,10 +1140,9 @@ fram_din  <= cpuDo_pre;
 fram_we   <= f_go and f_ram and cpuWe_pre;
 
 process(clk32)
-	variable acc : natural range 0 to 47;
+	variable acc : natural range 0 to 63;
 begin
 	if rising_edge(clk32) then
-		f_en <= f_go;
 		-- n fast cycles a C64 cycle (32 clocks): a token every 32/n clocks
 		acc := f_acc + t_n;
 		if acc >= 32 then
@@ -1160,14 +1160,14 @@ begin
 end process;
 
 -- a fast cycle's data and RDY (f_go looked at f_rdy for a read already)
-cpu_di    <= f_di when f_en = '1' else cpuDi;
-cpu_rdy_m <= '1' when f_en = '1' else cpu_rdy;
+cpu_di    <= f_di when f_go = '1' else cpuDi;
+cpu_rdy_m <= '1' when f_go = '1' else cpu_rdy;
 
 cpu: entity work.cpu_6510
 port map (
 	clk => clk32,
 	reset => reset,
-	enable => (enableCpu or f_en) and not dma_active,
+	enable => (enableCpu or f_go) and not dma_active,
 	nmi_n => irq_cia2 and nmi_n,
 	nmi_ack => nmi_ack,
 	irq_n => irq_cia1 and irq_vic and irq_n and irq_ext_n and not vicx_irq,
@@ -1191,7 +1191,7 @@ t_wr <= '1' when sysCycle = CYCLE_CPUC and cpuHasBus = '1' and cpuWe = '1' and d
 
 turbo: entity work.u64turbo
 generic map (
-	MAX_N => 16
+	MAX_N => 32
 )
 port map (
 	clk       => clk32,

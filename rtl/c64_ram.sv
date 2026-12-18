@@ -8,11 +8,15 @@
 // 2x-4x turbo).  Here the RAM is a true dual-port block RAM:
 //
 //   port A: the fast CPU's own accesses (fpga64_sid_iec.vhd, fram_*), one
-//           every two clocks at most;
+//           every clk32 clock at most: port A runs on clk64, so it takes
+//           the address in the middle of the CPU's clock and its byte is
+//           there at the clock's end;
 //   port B: everything that went to C64 RAM through the SDRAM before: the
 //           SDRAM controller's main port is watched, and an access there with
-//           an address under $0010000 (after the cartridge's mapping) comes
-//           here instead and never reaches the SDRAM.  That is the VIC-II's
+//           an address under $0010000 (after the cartridge's mapping) is
+//           served here: m_dout gives this block's byte, not the SDRAM's (the
+//           SDRAM still does the access, its copy is never read: c64.sv).
+//           That is the VIC-II's
 //           reads, the CPU's bus cycles, the REU's C64 side, the loader (PRG
 //           injection, erasing) and the "Clear RAM" fill.  VIC-X's DMA reaches
 //           C64 RAM through its own port (vx_*, C64_BASE = 0): those requests
@@ -42,7 +46,9 @@ module c64_ram
 (
 	input             clk,
 
-	// port A: the fast CPU
+	// port A: the fast CPU, on its own clock (clk64: an access takes the
+	// address half a clk32 cycle after the CPU puts it out)
+	input             a_clk,
 	input      [15:0] a_addr,
 	input             a_we,
 	input       [7:0] a_din,
@@ -53,7 +59,7 @@ module c64_ram
 	input             m_ce,
 	input             m_we,
 	input       [7:0] m_din,
-	output            m_hit,        // C64 RAM: keep this access from the SDRAM
+	output            m_hit,        // C64 RAM: this access is served here
 	input       [7:0] sd_dout,      // the SDRAM controller's dout
 	output      [7:0] m_dout,       // dout for the core
 
@@ -83,7 +89,7 @@ reg         b_we;
 reg   [7:0] b_din;
 reg   [7:0] b_q;
 
-always @(posedge clk) begin
+always @(posedge a_clk) begin
 	if (a_we) ram[a_addr] <= a_din;
 	a_q <= ram[a_addr];
 end

@@ -11,7 +11,7 @@ project expects checked out next to this one:
 Then build `C64.qpf` in Quartus 17.0 as usual. VIC-X's own VHDL is in
 `../VIC-X/hdl` (listed in `files.qip`); the VIC-X port of the SDRAM
 controller is `rtl/sdram_vicx.vhd`. The C64's RAM is block RAM here
-(`rtl/c64_ram.sv`), which gives the CPU a turbo up to 16 MHz with the
+(`rtl/c64_ram.sv`), which gives the CPU a turbo up to 32 MHz with the
 C64 Ultimate's turbo registers (`rtl/u64turbo.vhd`; see "Turbo modes"
 below). The specification is at
 <https://extrastrength.com/vic-x-docs.html>. Like the rest of the core,
@@ -42,7 +42,7 @@ Based on FPGA64 by Peter Wendrich with heavy later modifications by different pe
 - RS232 with VIC-1011 and UP9600 modes either internal or through USER_IO
 - Loadable Kernal/C1541 ROMs
 - Special reduced border mode for 16:9 display
-- Turbo up to 16 MHz: C128, Smart and the C64 Ultimate's turbo registers
+- Turbo up to 32 MHz: C128, Smart and the C64 Ultimate's turbo registers
 - Real-time clock
 - Drive OSD showing mount status, read/write activity and current track
 - Complete C1530 Datasette implementation with on screen Counter and shortcuts keys
@@ -125,8 +125,9 @@ In C64X the C64's 64 KB of RAM is block RAM (`rtl/c64_ram.sv`) instead of
 SDRAM. Every access that used to go to C64 RAM in the SDRAM (the VIC-II,
 the CPU's bus cycles, the REU, the loader, VIC-X's DMA) goes there now, and
 the CPU has a port of its own. In turbo the CPU makes its accesses to RAM
-and to the BASIC and KERNAL ROMs as fast cycles, one every two clocks: up
-to 16 a C64 cycle, about 16 MHz. Every other access (I/O, colour RAM,
+and to the BASIC and KERNAL ROMs as fast cycles, one every clock: up to
+32 a C64 cycle, about 32 MHz. (The RAM's CPU port and the ROMs are read on
+the 64 MHz clock, so a read is done in the middle of the CPU's clock.) Every other access (I/O, colour RAM,
 cartridge ROM and I/O, the char ROM, VIC-X's registers and XRAM windows)
 is a bus cycle: it waits for the next PHI2 cycle, and for BA. PHI2, the
 VIC-II, the CIAs, the SID and the drives keep their rates. The old 2x-4x
@@ -144,7 +145,7 @@ turbo is gone, and VIC-X now always gets the three SDRAM slots it used.
   `$D031` sets the speed, so programs written for the Ultimate's turbo
   (Dume, X-Racer, OpenTyrian) switch it on themselves.
 
-**Turbo speed:** 2 to 16 MHz, for C128/TurboEnable and Smart, and the
+**Turbo speed:** 2 to 32 MHz, for C128/TurboEnable and Smart, and the
 value `$D031` takes when `$D030` or the SuperCPU register `$D07B` switches
 the turbo on. **Badline timing:** On (the default), the CPU's fast reads
 wait while BA is low, as the 6510 waits; Off, they go on.
@@ -154,7 +155,7 @@ of `$D000-$D3FF` that VIC-X does not use):
 
 | Register | |
 |---|---|
-| `$D031` | bits 3-0 the speed, an index of the Ultimate's table (1, 2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48, 64 MHz), bit 7 = 1 no badline stalls. Speeds over 16 MHz run at 16 MHz and read back as written. In the modes C128/TurboEnable and U64 Registers. |
+| `$D031` | bits 3-0 the speed, an index of the Ultimate's table (1, 2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48, 64 MHz), bit 7 = 1 no badline stalls. Speeds over 32 MHz run at 32 MHz and read back as written. In the modes C128/TurboEnable and U64 Registers. |
 | `$D030` | bit 0: 1 the menu's speed, 0 1 MHz. Reads `$FE` or `$FF`. In C128/TurboEnable. |
 | `$D07A`, `$D07B` (writes) | the SuperCPU's normal and turbo speed. |
 
@@ -164,8 +165,8 @@ the serial bus lines in `$DD00` or `$DD02` it runs at 1 MHz for 100 PHI2
 cycles, so the KERNAL's serial code works at every speed.
 
 Measured on a DE10-Nano (`tests/hw/turbo_speed.s` in the VIC-X repository):
-a loop in RAM runs 16.0 times as fast at `$D031 = $0F` as at `$00`, and
-badline stalls cost it 5.5%.
+a loop in RAM runs 31.6 times as fast at `$D031 = $0F` (32 MHz) as at
+`$00`, and 33.8 times as fast at `$8F` (no badline stalls).
 
 ### RS232
 

@@ -25,6 +25,7 @@ USE ieee.numeric_std.ALL;
 entity fpga64_buslogic is
 	port (
 		clk         : in std_logic;
+		romclk      : in std_logic;   -- BASIC / KERNAL read clock (clk64, for the fast CPU)
 		reset       : in std_logic;
 		bios        : in std_logic_vector(1 downto 0);
 
@@ -65,7 +66,7 @@ entity fpga64_buslogic is
 		-- VIC-X: an XRAM window takes this CPU access (it goes to RAM)
 		win_hit     : in std_logic := '0';
 
-		romData_o   : out unsigned(7 downto 0);   -- BASIC / KERNAL at cpuAddr, a clock after it
+		romData_o   : out unsigned(7 downto 0);   -- BASIC / KERNAL at cpuAddr, a romclk edge after it
 
 		systemWe    : out std_logic;
 		systemAddr  : out unsigned(15 downto 0);
@@ -151,7 +152,7 @@ begin
 	port map
 	(
 		wrclock => clk,
-		rdclock => clk,
+		rdclock => romclk,
 
 		rdaddress => std_logic_vector(cpuAddr(14) & cpuAddr(12 downto 0)),
 		q => romData_c64gs
@@ -162,7 +163,7 @@ begin
 	port map
 	(
 		wrclock => clk,
-		rdclock => clk,
+		rdclock => romclk,
 
 		wren => c64rom_wr,
 		data => c64rom_data,
@@ -177,7 +178,7 @@ begin
 	port map
 	(
 		wrclock => clk,
-		rdclock => clk,
+		rdclock => romclk,
 
 		rdaddress => std_logic_vector(cpuAddr(14) & cpuAddr(12 downto 0)),
 		q => romData_c64std
@@ -188,7 +189,7 @@ begin
 	port map
 	(
 		wrclock => clk,
-		rdclock => clk,
+		rdclock => romclk,
 
 		rdaddress => std_logic_vector(cpuAddr(14) & cpuAddr(12 downto 0)),
 		q => romData_c64jap

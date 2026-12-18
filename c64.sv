@@ -160,7 +160,7 @@ localparam CONF_STR = {
 	"O[88:87],SNAC Joystick,Disabled,Joy 1,Joy 2;",
 	"-;",
 	"O[47:46],Turbo mode,Off,C128/TurboEnable,Smart,U64 Registers;",
-	"d6O[103:100],Turbo speed,16 MHz,14 MHz,12 MHz,10 MHz,8 MHz,6 MHz,4 MHz,3 MHz,2 MHz;",
+	"d6O[103:100],Turbo speed,32 MHz,24 MHz,20 MHz,16 MHz,14 MHz,12 MHz,10 MHz,8 MHz,6 MHz,4 MHz,3 MHz,2 MHz;",
 	"d6O[104],Badline timing,On,Off;",
 	"-;",
 	"R[0],Reset;",
@@ -891,8 +891,10 @@ wire[24:0] vx_addr;
 wire[15:0] vx_din;
 wire [1:0] vx_be;
 // C64 RAM is block RAM (rtl/c64_ram.sv): the main port's accesses under
-// $0010000 and VIC-X's DMA into C64 RAM go there, not to the SDRAM, and the
-// fast CPU has its own port
+// $0010000 and VIC-X's DMA into C64 RAM are served there, and the fast CPU
+// has its own port.  The SDRAM still runs the main port's accesses under
+// $0010000 (its copy of C64 RAM is written and never read): gating its ce
+// with the hit is too slow a path for clk64
 wire [24:0] sdm_addr = io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : vicx_win_hit ? vicx_win_addr : cart_addr;
 wire        sdm_ce   = io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce;
 wire        sdm_we   = io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we;
@@ -909,6 +911,7 @@ wire  [7:0] fram_q;
 c64_ram c64_ram
 (
 	.clk(clk_sys),
+	.a_clk(clk64),
 
 	.a_addr(fram_addr),
 	.a_we(fram_we),
@@ -953,9 +956,9 @@ sdram_vicx sdram
 	.init(~pll_locked),
 	.refresh(refresh),
 	// VIC-X XRAM windows: the CPU's (or the REU's) access goes to XRAM;
-	// C64 RAM is c64_ram's
+	// C64 RAM is c64_ram's (dout: c64_ram's m_dout picks)
 	.addr( sdm_addr ),
-	.ce  ( sdm_ce & ~sdm_hit ),
+	.ce  ( sdm_ce ),
 	.we  ( sdm_we ),
 	.din ( sdm_din ),
 	.dout( sdram_dout ),
@@ -1000,6 +1003,7 @@ wire        ntsc_req = status[2];
 fpga64_sid_iec fpga64
 (
 	.clk32(clk_sys),
+	.clk64(clk64),
 	.reset_n(reset_n),
 	.pause(freeze),
 	.pause_out(c64_pause),
@@ -1008,7 +1012,7 @@ fpga64_sid_iec fpga64
 	// the Ultimate's turbo (rtl/u64turbo.vhd); the menu's speed as an index of
 	// the Ultimate's table: 16 MHz is 9, 2 MHz is 1
 	.turbo_mode(status[47:46]),
-	.turbo_idx(status[103:100] > 4'd8 ? 4'd1 : 4'd9 - status[103:100]),
+	.turbo_idx(status[103:100] > 4'd11 ? 4'd1 : 4'd12 - status[103:100]),
 	.turbo_bl(~status[104]),
 	.disk_access(disk_access),
 
