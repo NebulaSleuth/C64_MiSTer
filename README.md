@@ -43,6 +43,7 @@ Based on FPGA64 by Peter Wendrich with heavy later modifications by different pe
 - Loadable Kernal/C1541 ROMs
 - Special reduced border mode for 16:9 display
 - Turbo up to 32 MHz: C128, Smart and the C64 Ultimate's turbo registers
+- The C64 Ultimate's command interface (files on the SD card, REU loads, TCP/UDP sockets), with the MiSTer's Linux side as its firmware
 - Real-time clock
 - Drive OSD showing mount status, read/write activity and current track
 - Complete C1530 Datasette implementation with on screen Counter and shortcuts keys
@@ -182,6 +183,51 @@ Supported standard 512KB, expanded 2MB with wrapping inside 512KB blocks (for co
 Support for REU files.
 
 GeoRAM and REU don't conflict each other and can be both enabled.
+
+### Command interface
+
+The C64 Ultimate's command interface (UCI) at `$DF1C-$DF1F`, so programs
+written for it work here: they open, read and write files, load files
+straight into the REU, and use TCP and UDP sockets. Dume loads its next
+level this way, OpenTyrian saves its game, and the Relay games (Arena,
+X-Racer) reach their server.
+
+The core (`rtl/uci_bridge.sv`) has the interface's registers and its 2 KB
+buffer, as the Ultimate's gateware has them. The Ultimate's firmware part,
+which runs the commands, is `tools/uci_bridge.py`, a Python program on the
+MiSTer's Linux side; the two meet in DDR3 at `0x30800000`. It has the DOS
+targets (1 and 2) and the network target (3):
+
+- **Files:** paths as on an Ultimate: `/SD/...` is the SD card
+  (`/media/fat`), `/Usb0/...` the first USB drive. A program starts in the
+  folder of the file last loaded into the first file slot (as an Ultimate
+  starts where its file browser is); home (`COPY_HOME_PATH`) is
+  `/SD/games/C64X/` (`--home` changes it). Names match without regard to
+  case, as on FAT.
+- **REU loads:** `LOAD_REU` copies the open file into the REU at about
+  1.7 MB a second (16 MB in about 10 s; an Ultimate takes 2-3 s). `SAVE_REU`
+  is not there.
+- **Network:** `OPEN_TCP`, `OPEN_UDP`, `OPEN_UDP_LOCAL`, `READ_SOCKET`,
+  `WRITE_SOCKET`, `CLOSE_SOCKET`, `GET_IPADDR`, through Linux's own sockets.
+  A read with nothing queued answers at once (`02,NO DATA`).
+- Not there: disk mounting, the control target, `SAVE_REU`, `COPY_UI_PATH`.
+
+To use it:
+
+1. Copy `tools/uci_bridge.py` to `/media/fat/linux/` and add this line to
+   `/media/fat/linux/user-startup.sh`, so it starts with the MiSTer:
+
+   ```
+   [[ -e /media/fat/linux/uci_bridge.py ]] && (setsid python3 /media/fat/linux/uci_bridge.py > /tmp/uci_bridge.log 2>&1 < /dev/null &)
+   ```
+
+2. Set **OSD->Hardware->Command interface: On**.
+
+The registers are there only while the program runs (the core watches a
+heartbeat); without it the core looks like a C64 without the interface, so
+programs fall back as they do elsewhere. The program does nothing while
+another core runs. It takes `$DF1C-$DF1F` from a cartridge or the REU
+there, as on an Ultimate: leave it off with a cartridge that uses I/O 2.
 
 ### USER_IO pins
 

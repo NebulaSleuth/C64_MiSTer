@@ -64,6 +64,7 @@ port(
 	ramWE       : out std_logic;
 
 	io_cycle    : out std_logic;
+	cpu_done    : out std_logic;    -- the CPU's bus cycle ends: the CPU takes it (no repeat)
 	ext_cycle   : out std_logic;
 	refresh     : out std_logic;
 	sdram_slot  : out std_logic;  -- first state of each SDRAM slot
@@ -1227,6 +1228,8 @@ cpu_cyc <= '1' when sysCycle = CYCLE_CPUC and (io_enable = '1' or cs_ram = '1')
 -- that is not fast, and only with the bus
 cpu_en_cyc <= '1' when sysCycle = CYCLE_CPUC and (io_enable = '1' or cs_ram = '1')
                        and (f_on = '0' or (cpuHasBus = '1' and f_cls = '0')) else '0';
+
+cpu_done <= enableCpu and not dma_active;
 
 process(clk32)
 begin

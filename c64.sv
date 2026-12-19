@@ -35,13 +35,52 @@ wire        drv_ddram_we;
 wire [63:0] drv_ddram_din;
 wire [7:0]  drv_ddram_be;
 
+wire        drv_ddram_busy;
+wire        drv_ddram_ready;
+
+wire [7:0]  uci_ddram_burstcnt;
+wire [28:0] uci_ddram_addr;
+wire        uci_ddram_rd;
+wire        uci_ddram_we;
+wire [63:0] uci_ddram_din;
+wire [7:0]  uci_ddram_be;
+wire        uci_ddram_busy;
+wire        uci_ddram_ready;
+
 assign DDRAM_CLK      = clk_sys;
-assign DDRAM_BURSTCNT = drv_ddram_burstcnt;
-assign DDRAM_ADDR     = drv_ddram_addr;
-assign DDRAM_RD       = drv_ddram_rd;
-assign DDRAM_WE       = drv_ddram_we;
-assign DDRAM_DIN      = drv_ddram_din;
-assign DDRAM_BE       = drv_ddram_be;
+
+// the drives and the command interface's bridge share the DDRAM port
+ddram_arb2 ddram_arb
+(
+	.clk(clk_sys),
+
+	.ddr_busy(DDRAM_BUSY),
+	.ddr_burstcnt(DDRAM_BURSTCNT),
+	.ddr_addr(DDRAM_ADDR),
+	.ddr_dout_ready(DDRAM_DOUT_READY),
+	.ddr_rd(DDRAM_RD),
+	.ddr_we(DDRAM_WE),
+	.ddr_din(DDRAM_DIN),
+	.ddr_be(DDRAM_BE),
+
+	.busy0(drv_ddram_busy),
+	.burstcnt0(drv_ddram_burstcnt),
+	.addr0(drv_ddram_addr),
+	.ready0(drv_ddram_ready),
+	.rd0(drv_ddram_rd),
+	.we0(drv_ddram_we),
+	.din0(drv_ddram_din),
+	.be0(drv_ddram_be),
+
+	.busy1(uci_ddram_busy),
+	.burstcnt1(uci_ddram_burstcnt),
+	.addr1(uci_ddram_addr),
+	.ready1(uci_ddram_ready),
+	.rd1(uci_ddram_rd),
+	.we1(uci_ddram_we),
+	.din1(uci_ddram_din),
+	.be1(uci_ddram_be)
+);
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
 assign LED_DISK   = 0;
@@ -117,6 +156,7 @@ localparam CONF_STR = {
 	"P2O[54:53],REU,Disabled,512KB,2MB,16MB;",
 	"P2O[89],VIC-X,On,Off;",
 	"hCP2O[63],REU wrap,512KB,None;",
+	"P2O[105],Command interface,Off,On;",
 	"P2-;",
 	"P2O[25],External IEC,Disabled,Enabled;",
 	"P2O[43],Expansion,Joysticks,RS232;",
@@ -548,6 +588,49 @@ reu reu
 	.irq(reu_irq)
 );
 
+// The C64 Ultimate's command interface at $DF1C-$DF1F, with the MiSTer's
+// Linux side (tools/uci_bridge.py) as the Ultimate's firmware, through DDR
+// (rtl/uci_bridge.sv).  Its REU loads go into the REU in the loader's slot.
+wire        uci_oe;
+wire  [7:0] uci_dout;
+wire        cpu_done;
+wire        uci_reu_req;
+wire [23:0] uci_reu_addr;
+wire  [7:0] uci_reu_data;
+reg         uci_reu_ack = 0;
+
+uci_bridge uci_bridge
+(
+	.clk(clk_sys),
+	.reset(~reset_n),
+	.enable(status[105]),
+
+	.iof(IOF),
+	.cpu_done(cpu_done),
+	.addr(c64_addr[7:0]),
+	.we(ram_we),
+	.din(c64_data_out),
+	.oe(uci_oe),
+	.dout(uci_dout),
+
+	.ddr_busy(uci_ddram_busy),
+	.ddr_burstcnt(uci_ddram_burstcnt),
+	.ddr_addr(uci_ddram_addr),
+	.ddr_dout(DDRAM_DOUT),
+	.ddr_dout_ready(uci_ddram_ready),
+	.ddr_rd(uci_ddram_rd),
+	.ddr_we(uci_ddram_we),
+	.ddr_din(uci_ddram_din),
+	.ddr_be(uci_ddram_be),
+
+	.reu_req(uci_reu_req),
+	.reu_addr(uci_reu_addr),
+	.reu_data(uci_reu_data),
+	.reu_ack(uci_reu_ack),
+
+	.active()
+);
+
 reg ext_cycle_d;
 always @(posedge clk_sys) ext_cycle_d <= ext_cycle;
 wire reu_ram_ce = ~ext_cycle_d & ext_cycle & dma_req;
@@ -638,10 +721,17 @@ always @(posedge clk_sys) begin
 	io_cycleD <= io_cycle;
 	cart_hdr_wr <= 0;
 	
+	uci_reu_ack <= 0;
 	if (~io_cycle & io_cycleD) begin
 		io_cycle_ce <= 1;
 		io_cycle_we <= 0;
 		io_cycle_addr <= tap_play_addr + TAP_ADDR;
+		if (uci_reu_req & ~uci_reu_ack & ~ioctl_req_wr & ~ioctl_req_rd) begin
+			io_cycle_we   <= 1;
+			io_cycle_addr <= REU_ADDR + {1'b0, uci_reu_addr};
+			io_cycle_data <= uci_reu_data;
+			uci_reu_ack   <= 1;
+		end
 		if (ioctl_req_wr) begin
 			ioctl_req_wr <= 0;
 			io_cycle_we <= 1;
@@ -1060,8 +1150,8 @@ fpga64_sid_iec fpga64
 	.ioe(IOE),
 	.iof(IOF),
 	.io_rom(io_rom),
-	.io_ext(cart_oe | reu_oe | opl_en),
-	.io_data(cart_oe ? cart_data : reu_oe ? reu_dout : opl_dout),
+	.io_ext(uci_oe | cart_oe | reu_oe | opl_en),
+	.io_data(uci_oe ? uci_dout : cart_oe ? cart_data : reu_oe ? reu_dout : opl_dout),
 	
 	.dma_req(dma_req),
 	.dma_cycle(dma_cycle),
@@ -1082,6 +1172,7 @@ fpga64_sid_iec fpga64
 	.pot4(pd34_mode[1] ? paddle_4 : pd34_mode[0] ? mouse_y : {8{joyB_c64[6]}}),
 
 	.io_cycle(io_cycle),
+	.cpu_done(cpu_done),
 	.ext_cycle(ext_cycle),
 	.refresh(refresh),
 	.sdram_slot(sdram_slot),
@@ -1245,11 +1336,11 @@ iec_drive iec_drive
 	.rom_wr(((load_rom && ioctl_addr[16:14]) || load_c1581) && ioctl_download && ioctl_wr),
 	.rom_std(status[14]),
 
-	.DDRAM_BUSY(DDRAM_BUSY),
+	.DDRAM_BUSY(drv_ddram_busy),
 	.DDRAM_BURSTCNT(drv_ddram_burstcnt),
 	.DDRAM_ADDR(drv_ddram_addr),
 	.DDRAM_DOUT(DDRAM_DOUT),
-	.DDRAM_DOUT_READY(DDRAM_DOUT_READY),
+	.DDRAM_DOUT_READY(drv_ddram_ready),
 	.DDRAM_RD(drv_ddram_rd),
 	.DDRAM_WE(drv_ddram_we),
 	.DDRAM_DIN(drv_ddram_din),
