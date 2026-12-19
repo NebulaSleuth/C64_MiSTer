@@ -329,6 +329,7 @@ signal vicColorBorder : std_logic;
 signal vicx_pix     : std_logic;
 signal vicx_halt    : std_logic;
 signal vicx_halt_s  : std_logic := '0';
+signal vicx_pend    : std_logic;    -- VIC-X's DMA may be about to touch C64 RAM
 signal vicx_port_rdy: std_logic_vector(1 downto 0);
 signal vicx_pw      : std_logic;
 signal vicx_pw_hold : std_logic := '0';
@@ -788,11 +789,14 @@ vicx_rgb_in <= std_logic_vector(vic_r & vic_g & vic_b);
 -- which it did not have the bus; a read from ROM then got the RAM under it
 -- (an interrupt in the KERNAL while a copy from C64 RAM ended, with turbo
 -- on: tests/hw/turbo_irq.s in the VIC-X repository).
+-- VIC-X raises the halt only once it has decoded a descriptor, some clocks
+-- after the DMA_CMD write (more for a list entry, read from VRAM); until
+-- then dma_pend is high, and it holds the CPU as well.
 process(clk32)
 begin
 	if rising_edge(clk32) then
 		if sysCycle = CYCLE_VIC2 then
-			vicx_halt_s <= vicx_halt;
+			vicx_halt_s <= vicx_halt or vicx_pend;
 		end if;
 	end if;
 end process;
@@ -842,6 +846,7 @@ port map (
 	vx_miss     => vx_miss,
 	port_rdy    => vicx_port_rdy,
 	cpu_halt    => vicx_halt,
+	dma_pend    => vicx_pend,
 	bus_addr    => std_logic_vector(cpuAddr),
 	win_hit     => win_hit_i,
 	win_addr    => vicx_win_addr
@@ -1084,7 +1089,7 @@ end process;
 --
 -- BA: with badline timing on (u64turbo's bl_on) BA low holds the fast reads
 -- as it holds the 6510 (T65 Rdy; writes go on); with it off they go on.
--- VIC-X's DMA into C64 RAM holds them in either case (vicx_halt_s).  The
+-- VIC-X's DMA into C64 RAM holds them in either case (vicx_halt, vicx_pend), from its start.  The
 -- REU's DMA (dma_active) stops the CPU, the fast one too.
 
 f_on <= t_engine and sysEnable and not dma_active and not reset;
@@ -1131,7 +1136,10 @@ begin
 end process;
 
 f_cls  <= f_on and (f_ram or f_rom);
-f_rdy  <= (baLoc or not t_bl) and not vicx_halt_s;
+-- (the fast reads look at VIC-X's halt as it is, too: a program that starts
+-- a DMA into C64 RAM and reads its destination at once must not get there
+-- before the DMA, though the halt is taken only once a C64 cycle)
+f_rdy  <= (baLoc or not t_bl) and not (vicx_halt_s or vicx_halt or vicx_pend);
 f_busy <= cpu_cyc_s(0) or cpu_cyc_s(1) or enableCpu;
 f_go   <= f_cls and f_tok and not f_busy and (cpuWe_pre or f_rdy);
 f_di   <= romData when f_rom = '1' else fram_q;
