@@ -44,6 +44,7 @@ use work.vicx_pkg.all;
 entity fpga64_sid_iec is
 port(
 	clk32       : in  std_logic;
+	clk64       : in  std_logic;    -- twice clk32, in phase: the fast CPU's memories
 	reset_n     : in  std_logic;
 	bios        : in  std_logic_vector(1 downto 0);
 	
@@ -63,14 +64,26 @@ port(
 	ramWE       : out std_logic;
 
 	io_cycle    : out std_logic;
+	cpu_done    : out std_logic;    -- the CPU's bus cycle ends: the CPU takes it (no repeat)
 	ext_cycle   : out std_logic;
 	refresh     : out std_logic;
 	sdram_slot  : out std_logic;  -- first state of each SDRAM slot
 	sdram_vx_ok : out std_logic;  -- slot VIC-X may use when its owner is idle
 
 	cia_mode    : in  std_logic;
+	-- the Ultimate's turbo (u64turbo.vhd): mode Off, C128 / TurboEnable,
+	-- Smart / Manual, U64 registers; the menu's speed (an index of the
+	-- Ultimate's table) and badline timing (1: on)
 	turbo_mode  : in  std_logic_vector(1 downto 0);
-	turbo_speed : in  std_logic_vector(1 downto 0);
+	turbo_idx   : in  unsigned(3 downto 0);
+	turbo_bl    : in  std_logic;
+	disk_access : in  std_logic := '0';
+
+	-- C64 RAM's fast port (c64_ram.sv port A): the fast CPU's own accesses
+	fram_addr   : out unsigned(15 downto 0);
+	fram_we     : out std_logic;
+	fram_din    : out unsigned(7 downto 0);
+	fram_q      : in  unsigned(7 downto 0) := (others => '1');
 
 	-- VGA/SCART interface
 	vic_variant : in  std_logic_vector(1 downto 0);
@@ -248,9 +261,30 @@ signal ioe_i        : std_logic;
 signal iof_i        : std_logic;
 
 signal io_enable    : std_logic;
-signal cpu_cyc      : std_logic;
+signal cpu_cyc      : std_logic;    -- the bus cycle's memory access (ramCE)
+signal cpu_en_cyc   : std_logic;    -- ... and it ends a CPU cycle
 signal cpu_cyc_s    : std_logic_vector(1 downto 0);
-signal turbo_m      : std_logic_vector(2 downto 0);
+
+-- the fast CPU (the Ultimate's turbo): see "6510 CPU / DMA"
+signal t_n          : natural range 1 to 32;
+signal t_bl         : std_logic;
+signal t_engine     : std_logic;
+signal t_claim      : std_logic;
+signal t_dout       : unsigned(7 downto 0);
+signal t_wr         : std_logic;
+signal f_on         : std_logic;    -- the fast CPU runs in this C64 cycle
+signal f_ram        : std_logic;    -- the CPU's access is C64 RAM (fast)
+signal f_rom        : std_logic;    -- ... BASIC or KERNAL ROM (fast)
+signal f_cls        : std_logic;    -- ... fast, and the fast CPU runs
+signal f_acc        : natural range 0 to 63 := 0;
+signal f_tok        : std_logic := '0';
+signal f_go         : std_logic;
+signal f_rdy        : std_logic;
+signal f_busy       : std_logic;
+signal f_di         : unsigned(7 downto 0);
+signal romData      : unsigned(7 downto 0);
+signal cpu_di       : unsigned(7 downto 0);
+signal cpu_rdy_m    : std_logic;
 
 signal reset        : std_logic := '1';
 
@@ -295,6 +329,7 @@ signal vicColorBorder : std_logic;
 signal vicx_pix     : std_logic;
 signal vicx_halt    : std_logic;
 signal vicx_halt_s  : std_logic := '0';
+signal vicx_pend    : std_logic;    -- VIC-X's DMA may be about to touch C64 RAM
 signal vicx_port_rdy: std_logic_vector(1 downto 0);
 signal vicx_pw      : std_logic;
 signal vicx_pw_hold : std_logic := '0';
@@ -318,7 +353,7 @@ signal lastVicDi    : unsigned(7 downto 0);
 signal vicAddr1514  : unsigned(1 downto 0);
 signal colorData    : unsigned(3 downto 0);
 signal colorDataAec : unsigned(3 downto 0);
-signal turbo_en     : std_logic;
+signal t_phi2       : std_logic;
 signal turbo_state  : std_logic;
 
 -- SID signals
@@ -448,7 +483,11 @@ begin
 	if rising_edge(clk32) then
 		if sysCycle = sysCycleDef'pred(CYCLE_CPU0) then
 			phi0_cpu <= '1';
-			if cpu_ba = '1' or (cpuWe = '1' and dma_active = '0') or (ba_dma = '1' and dma_active = '1') then
+			if f_on = '1' then
+				-- the fast CPU's bus cycles wait while BA is low: it can write
+				-- at any time, not only in the three cycles after BA fell
+				cpuHasBus <= cpu_ba;
+			elsif cpu_ba = '1' or (cpuWe = '1' and dma_active = '0') or (ba_dma = '1' and dma_active = '1') then
 				cpuHasBus <= '1';
 			end if;
 		end if;
@@ -505,6 +544,7 @@ port map (
 buslogic: entity work.fpga64_buslogic
 port map (
 	clk => clk32,
+	romclk => clk64,
 	reset => reset,
 	bios => bios,
 
@@ -518,6 +558,8 @@ port map (
 	io_rom => io_rom,
 	io_ext => io_ext or sid_sel_r,
 	io_data => io_data_i,
+
+	romData_o => romData,
 
 	ramData => ramDin,
 	win_hit => win_hit_i,
@@ -619,7 +661,8 @@ port map (
 	mode6572 => '0',
 	variant => vic_variant,
 
-	turbo_en => turbo_en,
+	-- $D030 is u64turbo's now (mode C128 / TurboEnable)
+	turbo_en => '0',
 	turbo_state => turbo_state,
 	
 	cs => cs_vic_ii,
@@ -714,7 +757,9 @@ cpu_rdy <= cpu_ba and not vicx_pw_hold;
 vicx_reset <= reset or not vicx_enable;
 
 cs_vic_ii <= cs_vic and not vicx_claim;
-cpuDi <= unsigned(vicx_dout) when vicx_claim = '1' else cpuDi_bus;
+cpuDi <= unsigned(vicx_dout) when vicx_claim = '1' else
+         t_dout when t_claim = '1' else
+         cpuDi_bus;
 
 -- line and frame strobes from the VIC-II's raster counter
 process(clk32)
@@ -744,11 +789,14 @@ vicx_rgb_in <= std_logic_vector(vic_r & vic_g & vic_b);
 -- which it did not have the bus; a read from ROM then got the RAM under it
 -- (an interrupt in the KERNAL while a copy from C64 RAM ended, with turbo
 -- on: tests/hw/turbo_irq.s in the VIC-X repository).
+-- VIC-X raises the halt only once it has decoded a descriptor, some clocks
+-- after the DMA_CMD write (more for a list entry, read from VRAM); until
+-- then dma_pend is high, and it holds the CPU as well.
 process(clk32)
 begin
 	if rising_edge(clk32) then
 		if sysCycle = CYCLE_VIC2 then
-			vicx_halt_s <= vicx_halt;
+			vicx_halt_s <= vicx_halt or vicx_pend;
 		end if;
 	end if;
 end process;
@@ -798,6 +846,7 @@ port map (
 	vx_miss     => vx_miss,
 	port_rdy    => vicx_port_rdy,
 	cpu_halt    => vicx_halt,
+	dma_pend    => vicx_pend,
 	bus_addr    => std_logic_vector(cpuAddr),
 	win_hit     => win_hit_i,
 	win_addr    => vicx_win_addr
@@ -1024,17 +1073,116 @@ end process;
 -- -----------------------------------------------------------------------
 -- 6510 CPU / DMA
 -- -----------------------------------------------------------------------
+--
+-- The fast CPU (the Ultimate's turbo, u64turbo.vhd).  With turbo off the CPU
+-- makes one access a C64 cycle, in the bus cycle (CYCLE_CPUC), as ever.
+-- With turbo on, an access to C64 RAM or to BASIC or KERNAL ROM is a fast
+-- cycle: C64 RAM is block RAM (c64_ram.sv, port A, fram_*) and the ROMs are
+-- block RAM read on clk64, so the CPU can make one every clock (32 a C64
+-- cycle), paced to u64turbo's n by f_acc.  The T65 puts out its next address
+-- at the clk32 edge that ends an enabled clock; the memories take it at the
+-- clk64 edge half a clock later and their data is there at the clock's end,
+-- where the T65, enabled in that clock (f_go), takes it.  Every other access (I/O, colour RAM, cartridge ROM and I/O,
+-- char ROM, VIC-X's XRAM windows, Ultimax) waits for the bus cycle, and it
+-- takes it only with the bus (cpuHasBus, which then follows BA alone):
+-- as on the Ultimate, "the rest of the PHI2 cycle, or the next cycle".
+--
+-- BA: with badline timing on (u64turbo's bl_on) BA low holds the fast reads
+-- as it holds the 6510 (T65 Rdy; writes go on); with it off they go on.
+-- VIC-X's DMA into C64 RAM holds them in either case (vicx_halt, vicx_pend), from its start.  The
+-- REU's DMA (dma_active) stops the CPU, the fast one too.
+
+f_on <= t_engine and sysEnable and not dma_active and not reset;
+
+-- which accesses are fast (the same decode as fpga64_buslogic's)
+process(cpuAddr_pre, cpuWe_pre, cpuIO, exrom, game, win_hit_i)
+	variable bank : unsigned(2 downto 0);
+begin
+	bank := cpuIO(2 downto 0);
+	f_ram <= '0';
+	f_rom <= '0';
+	if win_hit_i = '0' and not (exrom = '1' and game = '0') then
+		case cpuAddr_pre(15 downto 12) is
+			when X"8" | X"9" =>
+				if not (exrom = '0' and bank(1 downto 0) = "11") then
+					f_ram <= '1';                       -- else cartridge ROML
+				end if;
+			when X"A" | X"B" =>
+				if exrom = '0' and game = '0' and bank(1) = '1' then
+					null;                               -- cartridge ROMH
+				elsif cpuWe_pre = '0' and bank(1 downto 0) = "11" then
+					f_rom <= '1';                       -- BASIC
+				else
+					f_ram <= '1';
+				end if;
+			when X"D" =>
+				if bank(1 downto 0) = "00" then
+					f_ram <= '1';
+				elsif bank(2) = '1' then
+					null;                               -- I/O
+				elsif cpuWe_pre = '1' then
+					f_ram <= '1';                       -- under the char ROM
+				end if;                                 -- (char ROM reads: a bus cycle)
+			when X"E" | X"F" =>
+				if cpuWe_pre = '0' and bank(1) = '1' then
+					f_rom <= '1';                       -- KERNAL
+				else
+					f_ram <= '1';
+				end if;
+			when others =>
+				f_ram <= '1';
+		end case;
+	end if;
+end process;
+
+f_cls  <= f_on and (f_ram or f_rom);
+-- (the fast reads look at VIC-X's halt as it is, too: a program that starts
+-- a DMA into C64 RAM and reads its destination at once must not get there
+-- before the DMA, though the halt is taken only once a C64 cycle)
+f_rdy  <= (baLoc or not t_bl) and not (vicx_halt_s or vicx_halt or vicx_pend);
+f_busy <= cpu_cyc_s(0) or cpu_cyc_s(1) or enableCpu;
+f_go   <= f_cls and f_tok and not f_busy and (cpuWe_pre or f_rdy);
+f_di   <= romData when f_rom = '1' else fram_q;
+
+fram_addr <= cpuAddr_pre;
+fram_din  <= cpuDo_pre;
+fram_we   <= f_go and f_ram and cpuWe_pre;
+
+process(clk32)
+	variable acc : natural range 0 to 63;
+begin
+	if rising_edge(clk32) then
+		-- n fast cycles a C64 cycle (32 clocks): a token every 32/n clocks
+		acc := f_acc + t_n;
+		if acc >= 32 then
+			acc := acc - 32;
+			f_tok <= '1';
+		elsif f_go = '1' then
+			f_tok <= '0';
+		end if;
+		f_acc <= acc;
+		if f_on = '0' then
+			f_acc <= 0;
+			f_tok <= '0';
+		end if;
+	end if;
+end process;
+
+-- a fast cycle's data and RDY (f_go looked at f_rdy for a read already)
+cpu_di    <= f_di when f_go = '1' else cpuDi;
+cpu_rdy_m <= '1' when f_go = '1' else cpu_rdy;
+
 cpu: entity work.cpu_6510
 port map (
 	clk => clk32,
 	reset => reset,
-	enable => enableCpu and not dma_active,
+	enable => (enableCpu or f_go) and not dma_active,
 	nmi_n => irq_cia2 and nmi_n,
 	nmi_ack => nmi_ack,
 	irq_n => irq_cia1 and irq_vic and irq_n and irq_ext_n and not vicx_irq,
-	rdy => cpu_rdy,
+	rdy => cpu_rdy_m,
 
-	di => cpuDi,
+	di => cpu_di,
 	addr => cpuAddr_pre,
 	do => cpuDo_pre,
 	we => cpuWe_pre,
@@ -1046,20 +1194,55 @@ port map (
 cass_motor <= cpuIO(5);
 cass_write <= cpuIO(3);
 
+-- the Ultimate's turbo: mode, speed and registers
+t_phi2 <= '1' when sysCycle = CYCLE_CPUF else '0';
+t_wr <= '1' when sysCycle = CYCLE_CPUC and cpuHasBus = '1' and cpuWe = '1' and dma_active = '0' else '0';
+
+turbo: entity work.u64turbo
+generic map (
+	MAX_N => 32
+)
+port map (
+	clk       => clk32,
+	reset     => reset,
+	phi2      => t_phi2,
+	mode      => turbo_mode,
+	menu_idx  => turbo_idx,
+	menu_bl   => turbo_bl,
+	disk      => disk_access,
+	cs        => cs_vic,
+	cia2      => cs_cia2,
+	addr      => cpuAddr(7 downto 0),
+	we        => cpuWe,
+	wr        => t_wr,
+	din       => cpuDo,
+	vicx_owns => vicx_claim,
+	claim     => t_claim,
+	dout      => t_dout,
+	n         => t_n,
+	bl_on     => t_bl,
+	engine    => t_engine
+);
+
 ramDout <= cpuDo;
 ramAddr <= systemAddr;
 ramWE   <= systemWe when sysCycle >= CYCLE_CPU0 else '0';
 ramCE   <= cs_ram when sysCycle = CYCLE_VIC0 or cpu_cyc = '1' else '0';
-cpu_cyc <= '1' when 
-				(sysCycle = CYCLE_CPU0 and turbo_m(0) = '1' and cs_ram = '1' ) or
-				(sysCycle = CYCLE_CPU4 and turbo_m(1) = '1' and cs_ram = '1' ) or
-				(sysCycle = CYCLE_CPU8 and turbo_m(2) = '1' and cs_ram = '1' ) or
-				(sysCycle = CYCLE_CPUC and (io_enable = '1'  or cs_ram = '1')) else '0';
-				
+-- the bus cycle's access: the CPU's (not a fast one: that is done), the
+-- VIC-II's in PHI2, or the REU's
+cpu_cyc <= '1' when sysCycle = CYCLE_CPUC and (io_enable = '1' or cs_ram = '1')
+                    and not (f_cls = '1' and cpuHasBus = '1') else '0';
+-- ... and the CPU's cycle ends with it; with the fast CPU on only an access
+-- that is not fast, and only with the bus
+cpu_en_cyc <= '1' when sysCycle = CYCLE_CPUC and (io_enable = '1' or cs_ram = '1')
+                       and (f_on = '0' or (cpuHasBus = '1' and f_cls = '0')) else '0';
+
+cpu_done <= enableCpu and not dma_active;
+
 process(clk32)
 begin
 	if rising_edge(clk32) then
-		cpu_cyc_s <= cpu_cyc_s(0) & cpu_cyc;
+		cpu_cyc_s <= cpu_cyc_s(0) & cpu_en_cyc;
 		enableCpu <= cpu_cyc_s(1);
 		io_enable <= io_enable and not enableCpu;
 
@@ -1070,16 +1253,6 @@ begin
 		-- 2 points to register DMA request before CPU cycles.
 		if sysCycle = CYCLE_EXT1 or sysCycle = CYCLE_EXT5 then
 			dma_active <= dma_req;
-			turbo_en <= turbo_mode(0);
-			turbo_m <= "000";
-			if cs_io = '0' and dma_req = '0' and ((turbo_mode(0) and turbo_state) = '1' or turbo_mode(1) = '1') then
-				case turbo_speed is
-					when "00" => turbo_m <= "010";
-					when "01" => turbo_m <= "110";
-					when "10" => turbo_m <= "111";
-					when "11" => turbo_m <= "111"; -- unused
-				end case;
-			end if;
 		end if;
 	end if;
 end process;
@@ -1091,8 +1264,10 @@ cpuWe   <= cpuWe_pre   when dma_active = '0' else dma_we;
 ext_cycle <= '1' when (sysCycle >= CYCLE_DMA0 and sysCycle <= CYCLE_DMA3) else '0';
 
 -- SDRAM slots for VIC-X: a C64 cycle is 8 slots of 4 states.  VIC-X may use
--- the REU slot and the three turbo CPU slots when their owner has nothing to
--- do: their requests always start in the slot's first state.
+-- the REU slot and the three slots the old 2x-4x turbo had, when their owner
+-- has nothing to do: their requests always start in the slot's first state.
+-- With C64 RAM in block RAM (c64_ram.sv) the CPU never takes CPU0/4/8 now, so
+-- turbo leaves VIC-X all three.
 sdram_slot <= '1' when (sysCycleDef'pos(sysCycle) mod 4) = 0 else '0';
 sdram_vx_ok <= '1' when sysCycle = CYCLE_DMA0 or sysCycle = CYCLE_CPU0
                      or sysCycle = CYCLE_CPU4 or sysCycle = CYCLE_CPU8 else '0';

@@ -10,7 +10,10 @@ project expects checked out next to this one:
 
 Then build `C64.qpf` in Quartus 17.0 as usual. VIC-X's own VHDL is in
 `../VIC-X/hdl` (listed in `files.qip`); the VIC-X port of the SDRAM
-controller is `rtl/sdram_vicx.vhd`. The specification is at
+controller is `rtl/sdram_vicx.vhd`. The C64's RAM is block RAM here
+(`rtl/c64_ram.sv`), which gives the CPU a turbo up to 32 MHz with the
+C64 Ultimate's turbo registers (`rtl/u64turbo.vhd`; see "Turbo modes"
+below). The specification is at
 <https://extrastrength.com/vic-x-docs.html>. Like the rest of the core,
 the VIC-X changes are under the GNU General Public License, version 2 or
 later. This is not an official MiSTer release.
@@ -39,7 +42,8 @@ Based on FPGA64 by Peter Wendrich with heavy later modifications by different pe
 - RS232 with VIC-1011 and UP9600 modes either internal or through USER_IO
 - Loadable Kernal/C1541 ROMs
 - Special reduced border mode for 16:9 display
-- C128/Smart Turbo mode up to 4x
+- Turbo up to 32 MHz: C128, Smart and the C64 Ultimate's turbo registers
+- The C64 Ultimate's command interface (files on the SD card, REU loads, TCP/UDP sockets), with the MiSTer's Linux side as its firmware
 - Real-time clock
 - Drive OSD showing mount status, read/write activity and current track
 - Complete C1530 Datasette implementation with on screen Counter and shortcuts keys
@@ -118,9 +122,52 @@ For DolphinDOS fast loading, set **OSD->Hardware->System ROM: Loadable**, load t
 
 ### Turbo modes
 
-**C128 mode:** this is C128 compatible turbo mode available in C64 mode on Commodore 128 and can be controlled from software, so games written with this turbo mode support will take advantage of this.
+In C64X the C64's 64 KB of RAM is block RAM (`rtl/c64_ram.sv`) instead of
+SDRAM. Every access that used to go to C64 RAM in the SDRAM (the VIC-II,
+the CPU's bus cycles, the REU, the loader, VIC-X's DMA) goes there now, and
+the CPU has a port of its own. In turbo the CPU makes its accesses to RAM
+and to the BASIC and KERNAL ROMs as fast cycles, one every clock: up to
+32 a C64 cycle, about 32 MHz. (The RAM's CPU port and the ROMs are read on
+the 64 MHz clock, so a read is done in the middle of the CPU's clock.) Every other access (I/O, colour RAM,
+cartridge ROM and I/O, the char ROM, VIC-X's registers and XRAM windows)
+is a bus cycle: it waits for the next PHI2 cycle, and for BA. PHI2, the
+VIC-II, the CIAs, the SID and the drives keep their rates. The old 2x-4x
+turbo is gone, and VIC-X now always gets the three SDRAM slots it used.
 
-**Smart mode:** In this mode any access to disk will disable turbo mode for short time enough to finish disk operations, thus you will have turbo mode without losing disk operations.
+**Turbo mode** (OSD, main page):
+
+- **Off.**
+- **C128/TurboEnable:** `$D030` bit 0 switches the turbo on, as on a C128
+  in C64 mode and in the C64 Ultimate's "TurboEnable Bit" mode; `$D031`
+  is there too (below).
+- **Smart:** the turbo is always on, except for a short time after any disk
+  access, so loading works.
+- **U64 Registers:** the C64 Ultimate's "U64 Turbo Registers" mode:
+  `$D031` sets the speed, so programs written for the Ultimate's turbo
+  (Dume, X-Racer, OpenTyrian) switch it on themselves.
+
+**Turbo speed:** 2 to 32 MHz, for C128/TurboEnable and Smart, and the
+value `$D031` takes when `$D030` or the SuperCPU register `$D07B` switches
+the turbo on. **Badline timing:** On (the default), the CPU's fast reads
+wait while BA is low, as the 6510 waits; Off, they go on.
+
+The registers (`rtl/u64turbo.vhd`, after the C64 Ultimate; in every mirror
+of `$D000-$D3FF` that VIC-X does not use):
+
+| Register | |
+|---|---|
+| `$D031` | bits 3-0 the speed, an index of the Ultimate's table (1, 2, 3, 4, 6, 8, 10, 12, 14, 16, 20, 24, 32, 40, 48, 64 MHz), bit 7 = 1 no badline stalls. Speeds over 32 MHz run at 32 MHz and read back as written. In the modes C128/TurboEnable and U64 Registers. |
+| `$D030` | bit 0: 1 the menu's speed, 0 1 MHz. Reads `$FE` or `$FF`. In C128/TurboEnable. |
+| `$D07A`, `$D07B` (writes) | the SuperCPU's normal and turbo speed. |
+
+After a reset the registers clear and the CPU runs at 1 MHz for 2^22 PHI2
+cycles (4.3 s PAL) whatever is set, as on the Ultimate. After a change of
+the serial bus lines in `$DD00` or `$DD02` it runs at 1 MHz for 100 PHI2
+cycles, so the KERNAL's serial code works at every speed.
+
+Measured on a DE10-Nano (`tests/hw/turbo_speed.s` in the VIC-X repository):
+a loop in RAM runs 31.6 times as fast at `$D031 = $0F` (32 MHz) as at
+`$00`, and 33.8 times as fast at `$8F` (no badline stalls).
 
 ### RS232
 
@@ -136,6 +183,51 @@ Supported standard 512KB, expanded 2MB with wrapping inside 512KB blocks (for co
 Support for REU files.
 
 GeoRAM and REU don't conflict each other and can be both enabled.
+
+### Command interface
+
+The C64 Ultimate's command interface (UCI) at `$DF1C-$DF1F`, so programs
+written for it work here: they open, read and write files, load files
+straight into the REU, and use TCP and UDP sockets. Dume loads its next
+level this way, OpenTyrian saves its game, and the Relay games (Arena,
+X-Racer) reach their server.
+
+The core (`rtl/uci_bridge.sv`) has the interface's registers and its 2 KB
+buffer, as the Ultimate's gateware has them. The Ultimate's firmware part,
+which runs the commands, is `tools/uci_bridge.py`, a Python program on the
+MiSTer's Linux side; the two meet in DDR3 at `0x30800000`. It has the DOS
+targets (1 and 2) and the network target (3):
+
+- **Files:** paths as on an Ultimate: `/SD/...` is the SD card
+  (`/media/fat`), `/Usb0/...` the first USB drive. A program starts in the
+  folder of the file last loaded into the first file slot (as an Ultimate
+  starts where its file browser is); home (`COPY_HOME_PATH`) is
+  `/SD/games/C64X/` (`--home` changes it). Names match without regard to
+  case, as on FAT.
+- **REU loads:** `LOAD_REU` copies the open file into the REU at about
+  1.7 MB a second (16 MB in about 10 s; an Ultimate takes 2-3 s). `SAVE_REU`
+  is not there.
+- **Network:** `OPEN_TCP`, `OPEN_UDP`, `OPEN_UDP_LOCAL`, `READ_SOCKET`,
+  `WRITE_SOCKET`, `CLOSE_SOCKET`, `GET_IPADDR`, through Linux's own sockets.
+  A read with nothing queued answers at once (`02,NO DATA`).
+- Not there: disk mounting, the control target, `SAVE_REU`, `COPY_UI_PATH`.
+
+To use it:
+
+1. Copy `tools/uci_bridge.py` to `/media/fat/linux/` and add this line to
+   `/media/fat/linux/user-startup.sh`, so it starts with the MiSTer:
+
+   ```
+   [[ -e /media/fat/linux/uci_bridge.py ]] && (setsid python3 /media/fat/linux/uci_bridge.py > /tmp/uci_bridge.log 2>&1 < /dev/null &)
+   ```
+
+2. Set **OSD->Hardware->Command interface: On**.
+
+The registers are there only while the program runs (the core watches a
+heartbeat); without it the core looks like a C64 without the interface, so
+programs fall back as they do elsewhere. The program does nothing while
+another core runs. It takes `$DF1C-$DF1F` from a cartridge or the REU
+there, as on an Ultimate: leave it off with a cartridge that uses I/O 2.
 
 ### USER_IO pins
 

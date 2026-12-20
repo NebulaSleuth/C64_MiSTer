@@ -35,13 +35,52 @@ wire        drv_ddram_we;
 wire [63:0] drv_ddram_din;
 wire [7:0]  drv_ddram_be;
 
+wire        drv_ddram_busy;
+wire        drv_ddram_ready;
+
+wire [7:0]  uci_ddram_burstcnt;
+wire [28:0] uci_ddram_addr;
+wire        uci_ddram_rd;
+wire        uci_ddram_we;
+wire [63:0] uci_ddram_din;
+wire [7:0]  uci_ddram_be;
+wire        uci_ddram_busy;
+wire        uci_ddram_ready;
+
 assign DDRAM_CLK      = clk_sys;
-assign DDRAM_BURSTCNT = drv_ddram_burstcnt;
-assign DDRAM_ADDR     = drv_ddram_addr;
-assign DDRAM_RD       = drv_ddram_rd;
-assign DDRAM_WE       = drv_ddram_we;
-assign DDRAM_DIN      = drv_ddram_din;
-assign DDRAM_BE       = drv_ddram_be;
+
+// the drives and the command interface's bridge share the DDRAM port
+ddram_arb2 ddram_arb
+(
+	.clk(clk_sys),
+
+	.ddr_busy(DDRAM_BUSY),
+	.ddr_burstcnt(DDRAM_BURSTCNT),
+	.ddr_addr(DDRAM_ADDR),
+	.ddr_dout_ready(DDRAM_DOUT_READY),
+	.ddr_rd(DDRAM_RD),
+	.ddr_we(DDRAM_WE),
+	.ddr_din(DDRAM_DIN),
+	.ddr_be(DDRAM_BE),
+
+	.busy0(drv_ddram_busy),
+	.burstcnt0(drv_ddram_burstcnt),
+	.addr0(drv_ddram_addr),
+	.ready0(drv_ddram_ready),
+	.rd0(drv_ddram_rd),
+	.we0(drv_ddram_we),
+	.din0(drv_ddram_din),
+	.be0(drv_ddram_be),
+
+	.busy1(uci_ddram_busy),
+	.burstcnt1(uci_ddram_burstcnt),
+	.addr1(uci_ddram_addr),
+	.ready1(uci_ddram_ready),
+	.rd1(uci_ddram_rd),
+	.we1(uci_ddram_we),
+	.din1(uci_ddram_din),
+	.be1(uci_ddram_be)
+);
 assign {SD_SCK, SD_MOSI, SD_CS} = 'Z;
 
 assign LED_DISK   = 0;
@@ -117,6 +156,7 @@ localparam CONF_STR = {
 	"P2O[54:53],REU,Disabled,512KB,2MB,16MB;",
 	"P2O[89],VIC-X,On,Off;",
 	"hCP2O[63],REU wrap,512KB,None;",
+	"P2O[105],Command interface,Off,On;",
 	"P2-;",
 	"P2O[25],External IEC,Disabled,Enabled;",
 	"P2O[43],Expansion,Joysticks,RS232;",
@@ -159,8 +199,9 @@ localparam CONF_STR = {
 	"O[3],Swap Joysticks,No,Yes;",
 	"O[88:87],SNAC Joystick,Disabled,Joy 1,Joy 2;",
 	"-;",
-	"O[47:46],Turbo mode,Off,C128,Smart;",
-	"d6O[49:48],Turbo speed,2x,3x,4x;",
+	"O[47:46],Turbo mode,Off,C128/TurboEnable,Smart,U64 Registers;",
+	"d6O[103:100],Turbo speed,32 MHz,24 MHz,20 MHz,16 MHz,14 MHz,12 MHz,10 MHz,8 MHz,6 MHz,4 MHz,3 MHz,2 MHz;",
+	"d6O[104],Badline timing,On,Off;",
 	"-;",
 	"R[0],Reset;",
 	"R[17],Reset & Detach Cartridge;",
@@ -547,6 +588,49 @@ reu reu
 	.irq(reu_irq)
 );
 
+// The C64 Ultimate's command interface at $DF1C-$DF1F, with the MiSTer's
+// Linux side (tools/uci_bridge.py) as the Ultimate's firmware, through DDR
+// (rtl/uci_bridge.sv).  Its REU loads go into the REU in the loader's slot.
+wire        uci_oe;
+wire  [7:0] uci_dout;
+wire        cpu_done;
+wire        uci_reu_req;
+wire [23:0] uci_reu_addr;
+wire  [7:0] uci_reu_data;
+reg         uci_reu_ack = 0;
+
+uci_bridge uci_bridge
+(
+	.clk(clk_sys),
+	.reset(~reset_n),
+	.enable(status[105]),
+
+	.iof(IOF),
+	.cpu_done(cpu_done),
+	.addr(c64_addr[7:0]),
+	.we(ram_we),
+	.din(c64_data_out),
+	.oe(uci_oe),
+	.dout(uci_dout),
+
+	.ddr_busy(uci_ddram_busy),
+	.ddr_burstcnt(uci_ddram_burstcnt),
+	.ddr_addr(uci_ddram_addr),
+	.ddr_dout(DDRAM_DOUT),
+	.ddr_dout_ready(uci_ddram_ready),
+	.ddr_rd(uci_ddram_rd),
+	.ddr_we(uci_ddram_we),
+	.ddr_din(uci_ddram_din),
+	.ddr_be(uci_ddram_be),
+
+	.reu_req(uci_reu_req),
+	.reu_addr(uci_reu_addr),
+	.reu_data(uci_reu_data),
+	.reu_ack(uci_reu_ack),
+
+	.active()
+);
+
 reg ext_cycle_d;
 always @(posedge clk_sys) ext_cycle_d <= ext_cycle;
 wire reu_ram_ce = ~ext_cycle_d & ext_cycle & dma_req;
@@ -637,10 +721,17 @@ always @(posedge clk_sys) begin
 	io_cycleD <= io_cycle;
 	cart_hdr_wr <= 0;
 	
+	uci_reu_ack <= 0;
 	if (~io_cycle & io_cycleD) begin
 		io_cycle_ce <= 1;
 		io_cycle_we <= 0;
 		io_cycle_addr <= tap_play_addr + TAP_ADDR;
+		if (uci_reu_req & ~uci_reu_ack & ~ioctl_req_wr & ~ioctl_req_rd) begin
+			io_cycle_we   <= 1;
+			io_cycle_addr <= REU_ADDR + {1'b0, uci_reu_addr};
+			io_cycle_data <= uci_reu_data;
+			uci_reu_ack   <= 1;
+		end
 		if (ioctl_req_wr) begin
 			ioctl_req_wr <= 0;
 			io_cycle_we <= 1;
@@ -882,12 +973,63 @@ wire [7:0] sdram_data;
 wire       sdram_slot, sdram_vx_ok;
 wire       vx_ack, vx_rvalid, sdram_conflict;
 wire[63:0] vx_rdata;
+
 wire       vx_req, vx_we, vx_miss;
 wire       vicx_win_hit;
 wire[24:0] vicx_win_addr;
 wire[24:0] vx_addr;
 wire[15:0] vx_din;
 wire [1:0] vx_be;
+// C64 RAM is block RAM (rtl/c64_ram.sv): the main port's accesses under
+// $0010000 and VIC-X's DMA into C64 RAM are served there, and the fast CPU
+// has its own port.  The SDRAM still runs the main port's accesses under
+// $0010000 (its copy of C64 RAM is written and never read): gating its ce
+// with the hit is too slow a path for clk64
+wire [24:0] sdm_addr = io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : vicx_win_hit ? vicx_win_addr : cart_addr;
+wire        sdm_ce   = io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce;
+wire        sdm_we   = io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we;
+wire  [7:0] sdm_din  = io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) : ext_cycle ? reu_ram_dout : cart_wrdata;
+wire        sdm_hit;
+wire  [7:0] sdram_dout;
+wire        sd_vx_req, sd_vx_ack, sd_vx_rvalid;
+wire [63:0] sd_vx_rdata;
+wire [15:0] fram_addr;
+wire        fram_we;
+wire  [7:0] fram_din;
+wire  [7:0] fram_q;
+
+c64_ram c64_ram
+(
+	.clk(clk_sys),
+	.a_clk(clk64),
+
+	.a_addr(fram_addr),
+	.a_we(fram_we),
+	.a_din(fram_din),
+	.a_q(fram_q),
+
+	.m_addr(sdm_addr),
+	.m_ce(sdm_ce),
+	.m_we(sdm_we),
+	.m_din(sdm_din),
+	.m_hit(sdm_hit),
+	.sd_dout(sdram_dout),
+	.m_dout(sdram_data),
+
+	.vx_req(vx_req),
+	.vx_we(vx_we),
+	.vx_addr(vx_addr),
+	.vx_din(vx_din),
+	.vx_be(vx_be),
+	.vx_ack(vx_ack),
+	.vx_rdata(vx_rdata),
+	.vx_rvalid(vx_rvalid),
+
+	.sd_vx_req(sd_vx_req),
+	.sd_vx_ack(sd_vx_ack),
+	.sd_vx_rdata(sd_vx_rdata),
+	.sd_vx_rvalid(sd_vx_rvalid)
+);
 sdram_vicx sdram
 (
 	.sd_addr(SDRAM_A),
@@ -903,25 +1045,26 @@ sdram_vicx sdram
 	.clk(clk64),
 	.init(~pll_locked),
 	.refresh(refresh),
-	// VIC-X XRAM windows: the CPU's (or the REU's) access goes to XRAM
-	.addr( io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : vicx_win_hit ? vicx_win_addr : cart_addr ),
-	.ce  ( io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce     ),
-	.we  ( io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we     ),
-	.din ( io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) : ext_cycle ? reu_ram_dout : cart_wrdata ),
-	.dout( sdram_data ),
+	// VIC-X XRAM windows: the CPU's (or the REU's) access goes to XRAM;
+	// C64 RAM is c64_ram's (dout: c64_ram's m_dout picks)
+	.addr( sdm_addr ),
+	.ce  ( sdm_ce ),
+	.we  ( sdm_we ),
+	.din ( sdm_din ),
+	.dout( sdram_dout ),
 
 	.slot_start(sdram_slot),
 	.slot_ok(sdram_vx_ok),
 
 	// VIC-X's VRAM
-	.vx_req(vx_req),
+	.vx_req(sd_vx_req),
 	.vx_we(vx_we),
 	.vx_addr(vx_addr),
 	.vx_din(vx_din),
 	.vx_be(vx_be),
-	.vx_ack(vx_ack),
-	.vx_rdata(vx_rdata),
-	.vx_rvalid(vx_rvalid),
+	.vx_ack(sd_vx_ack),
+	.vx_rdata(sd_vx_rdata),
+	.vx_rvalid(sd_vx_rvalid),
 	.conflict(sdram_conflict)
 );
 
@@ -950,13 +1093,23 @@ wire        ntsc_req = status[2];
 fpga64_sid_iec fpga64
 (
 	.clk32(clk_sys),
+	.clk64(clk64),
 	.reset_n(reset_n),
 	.pause(freeze),
 	.pause_out(c64_pause),
 	.bios(status[15:14]),
 	
-	.turbo_mode({status[47] & ~disk_access, status[46]}),
-	.turbo_speed(status[49:48]),
+	// the Ultimate's turbo (rtl/u64turbo.vhd); the menu's speed as an index of
+	// the Ultimate's table: 16 MHz is 9, 2 MHz is 1
+	.turbo_mode(status[47:46]),
+	.turbo_idx(status[103:100] > 4'd11 ? 4'd1 : 4'd12 - status[103:100]),
+	.turbo_bl(~status[104]),
+	.disk_access(disk_access),
+
+	.fram_addr(fram_addr),
+	.fram_we(fram_we),
+	.fram_din(fram_din),
+	.fram_q(fram_q),
 
 	.ps2_key(key),
 	.kbd_reset((~reset_n & ~status[1]) | reset_keys),
@@ -997,8 +1150,8 @@ fpga64_sid_iec fpga64
 	.ioe(IOE),
 	.iof(IOF),
 	.io_rom(io_rom),
-	.io_ext(cart_oe | reu_oe | opl_en),
-	.io_data(cart_oe ? cart_data : reu_oe ? reu_dout : opl_dout),
+	.io_ext(uci_oe | cart_oe | reu_oe | opl_en),
+	.io_data(uci_oe ? uci_dout : cart_oe ? cart_data : reu_oe ? reu_dout : opl_dout),
 	
 	.dma_req(dma_req),
 	.dma_cycle(dma_cycle),
@@ -1019,6 +1172,7 @@ fpga64_sid_iec fpga64
 	.pot4(pd34_mode[1] ? paddle_4 : pd34_mode[0] ? mouse_y : {8{joyB_c64[6]}}),
 
 	.io_cycle(io_cycle),
+	.cpu_done(cpu_done),
 	.ext_cycle(ext_cycle),
 	.refresh(refresh),
 	.sdram_slot(sdram_slot),
@@ -1182,11 +1336,11 @@ iec_drive iec_drive
 	.rom_wr(((load_rom && ioctl_addr[16:14]) || load_c1581) && ioctl_download && ioctl_wr),
 	.rom_std(status[14]),
 
-	.DDRAM_BUSY(DDRAM_BUSY),
+	.DDRAM_BUSY(drv_ddram_busy),
 	.DDRAM_BURSTCNT(drv_ddram_burstcnt),
 	.DDRAM_ADDR(drv_ddram_addr),
 	.DDRAM_DOUT(DDRAM_DOUT),
-	.DDRAM_DOUT_READY(DDRAM_DOUT_READY),
+	.DDRAM_DOUT_READY(drv_ddram_ready),
 	.DDRAM_RD(drv_ddram_rd),
 	.DDRAM_WE(drv_ddram_we),
 	.DDRAM_DIN(drv_ddram_din),

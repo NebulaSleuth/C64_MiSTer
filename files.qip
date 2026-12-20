@@ -10,6 +10,8 @@ set_global_assignment -name VHDL_FILE rtl/dprom.vhd
 set_global_assignment -name VHDL_FILE rtl/spram.vhd
 set_global_assignment -name VERILOG_FILE rtl/cartridge.v
 set_global_assignment -name VERILOG_FILE rtl/reu.v
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/ddram_arb2.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/uci_bridge.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/am29f040.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/c1530.sv
 set_global_assignment -name VERILOG_FILE rtl/c1351.v
@@ -21,6 +23,8 @@ set_global_assignment -name VHDL_FILE ../VIC-X/hdl/vicx_sprites.vhd
 set_global_assignment -name VHDL_FILE ../VIC-X/hdl/vicx.vhd
 set_global_assignment -name VHDL_FILE rtl/fpga64_keyboard.vhd
 set_global_assignment -name VHDL_FILE rtl/fpga64_buslogic.vhd
+set_global_assignment -name VHDL_FILE rtl/u64turbo.vhd
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/c64_ram.sv
 set_global_assignment -name VHDL_FILE rtl/fpga64_sid_iec.vhd
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/drv_overlay.sv
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/tap_scanner.sv
