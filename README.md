@@ -14,7 +14,14 @@ controller is `rtl/sdram_vicx.vhd`. The C64's RAM is block RAM here
 (`rtl/c64_ram.sv`), which gives the CPU a turbo up to 32 MHz with the
 C64 Ultimate's turbo registers (`rtl/u64turbo.vhd`; see "Turbo modes"
 below). The specification is at
-<https://extrastrength.com/vic-x-docs.html>. Like the rest of the core,
+<https://extrastrength.com/vic-x-docs.html>.
+
+The block is built as VIC-X v2.0 (`rtl/fpga64_sid_iec.vhd`): v1 with the
+maths unit and the no-badlines bit, CAP_FEAT2 `$A0`, VERSION `$02`, 128
+sprites and 32 on a line. The no-badlines bit reaches the VIC-II
+(`rtl/video_vicII_656x.vhd`, `nobadl` and `hidegfx`): on a line with it
+set there is no badline, and the VIC-II's character and bitmap pixels are
+drawn as the `$D021` background. Like the rest of the core,
 the VIC-X changes are under the GNU General Public License, version 2 or
 later. This is not an official MiSTer release.
 
