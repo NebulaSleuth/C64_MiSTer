@@ -71,6 +71,10 @@ entity video_vicii_656x is
 		colorBg : out std_logic;
 		colorWin : out std_logic;
 		colorBorder : out std_logic;   -- VIC-X: the pixel is border
+		-- VIC-X (X8): no badlines on this line, and the graphics hidden
+		-- (drawn as $D021 background, behind sprites, never colliding)
+		nobadl : in std_logic := '0';		-- VIC-X (X8): no badline condition
+		hidegfx : in std_logic := '0';		-- VIC-X (X8, Kawari hires): graphics hidden
 
 		-- Debug outputs
 		debugX  : out unsigned(9 downto 0);
@@ -319,11 +323,11 @@ begin
 -- -----------------------------------------------------------------------
 -- Badline condition
 -- -----------------------------------------------------------------------
-	process(rasterY, yscroll, rasterEnable)
+	process(rasterY, yscroll, rasterEnable, nobadl)
 	begin
 		badLine <= false;
 		if (rasterY(2 downto 0) = yscroll)
-		and (rasterEnable = '1') then
+		and (rasterEnable = '1') and (nobadl = '0') then
 			badLine <= true;
 		end if;
 	end process;
@@ -1029,7 +1033,7 @@ calcBitmap: process(clk)
 
 				--
 				-- Calculate if pixel is in foreground or background
-				pixelBgFlag <= currentPixels(1);
+				pixelBgFlag <= currentPixels(1) and not hidegfx;
 
 				currentPixels_d <= currentPixels;
 				shiftingChar_d <= shiftingChar;
@@ -1367,6 +1371,10 @@ calcBitmap: process(clk)
 			else
 				-- illegal display mode, the output is black
 				pixelColor := "0000"; fromBg := '0';
+			end if;
+			if hidegfx = '1' then
+				-- VIC-X (X8, Kawari hires): the graphics are hidden
+				pixelColor := B0C; fromBg := '1';
 			end if;
 
 			myColor := pixelColor;

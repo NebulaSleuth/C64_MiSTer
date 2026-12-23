@@ -326,6 +326,8 @@ signal vicRasterY_d : unsigned(8 downto 0);
 signal vicColorBg   : std_logic;
 signal vicColorWin  : std_logic;
 signal vicColorBorder : std_logic;
+signal vicx_nobadl : std_logic;          -- VIC-X v2 (X8): no badlines on this line
+signal vicx_hidegfx : std_logic;         -- VIC-X v2 (X8): VIC-II graphics hidden on this line
 signal vicx_pix     : std_logic;
 signal vicx_halt    : std_logic;
 signal vicx_halt_s  : std_logic := '0';
@@ -684,6 +686,8 @@ port map (
 	colorBg => vicColorBg,
 	colorWin => vicColorWin,
 	colorBorder => vicColorBorder,
+	nobadl      => vicx_nobadl,
+	hidegfx     => vicx_hidegfx,
 	debugY => vicRasterY,
 
 	irq_n => irq_vic
@@ -810,6 +814,7 @@ generic map (
 	CAP_SPRLINE => 32,
 	CAP_FEAT    => x"1F",
 	CAP_BLIT    => x"DF",          -- optional blitter operations: all five, start fractions (bit 6), DMA fault and protected lists (bit 7)
+	CAP_FEAT2   => x"A0",          -- VIC-X v2.0: the maths unit (X6, bit 5) and no badlines (X8, bit 7)
 	EXT_VRAM    => true
 )
 port map (
@@ -834,6 +839,8 @@ port map (
 	vic_bg      => vicColorBg,
 	vic_win     => vicColorWin,
 	vic_border  => vicColorBorder,
+	vic_nobadl  => vicx_nobadl,
+	vic_hidegfx => vicx_hidegfx,
 	rgb_out     => vicx_rgb_out,
 	vx_req      => vx_req,
 	vx_we       => vx_we,
