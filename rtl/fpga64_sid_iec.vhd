@@ -812,7 +812,7 @@ generic map (
 	VRAM_BITS   => 17,
 	CAP_SPR     => 128,
 	CAP_SPRLINE => 32,
-	CAP_FEAT    => x"1F",
+	CAP_FEAT    => x"3F",          -- the v1 features, and the v2.1 frame latch (bit 5, CTRL bit 6)
 	CAP_BLIT    => x"DF",          -- optional blitter operations: all five, start fractions (bit 6), DMA fault and protected lists (bit 7)
 	CAP_FEAT2   => x"A0",          -- VIC-X v2.0: the maths unit (X6, bit 5) and no badlines (X8, bit 7)
 	EXT_VRAM    => true
